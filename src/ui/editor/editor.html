@@ -1,30 +1,31 @@
 <div class="daw-editor">
-  <!-- Row 1: Project / File Bar -->
-  <div class="ui-surface daw-bar">
-    <div class="daw-group">
-      <input
-        type="text"
-        class="ui-field field-title"
-        placeholder="Song Title"
-        aria-label="Song Title"
-        data-song-title
-      />
-    </div>
-
-    <div class="daw-group">
-      <button type="button" class="btn btn-sm" data-action="new-song">New</button>
-      <button type="button" class="btn btn-sm" data-action="save-json">Save .json</button>
-      <button type="button" class="btn btn-sm" data-action="load-json">Load .json</button>
-      <input type="file" accept=".json,application/json" hidden data-json-file-input />
-      <button type="button" class="btn btn-sm" data-action="open-import-hex">Import Hex</button>
-      <button type="button" class="btn btn-sm btn-primary" data-action="open-export-hex">
-        Export Hex
-      </button>
-    </div>
-  </div>
-
-  <!-- Row 2: Unified Tools + Undo/Redo + Note Length + Compact Transport Pane with collapsible drawer -->
+  <!-- Unified Header / Tools / Transport Pane with collapsible drawer -->
   <div class="ui-surface daw-toolbar-pane">
+    <!-- Row 1: Project / File Bar -->
+    <div class="daw-toolbar-row daw-menubar-row">
+      <div class="daw-group">
+        <input
+          type="text"
+          class="ui-field field-title"
+          placeholder="Song Title"
+          aria-label="Song Title"
+          data-song-title
+        />
+      </div>
+
+      <div class="daw-group">
+        <button type="button" class="btn btn-sm" data-action="new-song">New</button>
+        <button type="button" class="btn btn-sm" data-action="save-json">Save .json</button>
+        <button type="button" class="btn btn-sm" data-action="load-json">Load .json</button>
+        <input type="file" accept=".json,application/json" hidden data-json-file-input />
+        <button type="button" class="btn btn-sm" data-action="open-import-hex">Import Hex</button>
+        <button type="button" class="btn btn-sm btn-primary" data-action="open-export-hex">
+          Export Hex
+        </button>
+      </div>
+    </div>
+
+    <!-- Row 2: Tools + Undo/Redo + Note Length + Compact Transport -->
     <div class="daw-toolbar-row">
       <div class="daw-group">
         <span class="toolbar-label">Tool</span>

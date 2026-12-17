@@ -1,4 +1,4 @@
-/* ==========================================================================
+﻿/* ==========================================================================
    1. Design Tokens (edit once here to restyle the entire app)
    ========================================================================== */
 :root {
@@ -380,14 +380,6 @@ code {
   font-size: 0.84rem;
 }
 
-.daw-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.65rem;
-  padding: 0.5rem 0.75rem;
-}
-
 .daw-toolbar-pane {
   position: relative;
   display: flex;
@@ -399,7 +391,13 @@ code {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.65rem;
-  padding: 0.5rem 0.75rem 0.35rem;
+  padding: 0.35rem 0.75rem 0.25rem;
+}
+
+.daw-menubar-row {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid #282e3d;
 }
 
 .daw-events-drawer {
@@ -415,6 +413,7 @@ code {
   width: 100%;
   height: 15px;
   padding: 0 0 2px;
+  margin-top: -5px;
   color: #8f9bb4;
   transition: color 0.12s ease, background-color 0.12s ease;
 }

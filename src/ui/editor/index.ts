@@ -66,6 +66,7 @@ import {
 } from './piano-roll-renderer.ts';
 
 const RETURN_ON_PAUSE_STORAGE_KEY = 'ff1-music-editor:return-on-pause';
+const EVENTS_DRAWER_STORAGE_KEY = 'ff1-music-editor:events-drawer-expanded';
 
 type EditorTool = 'insert' | 'select' | 'erase';
 
@@ -887,15 +888,30 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     transport.setSpeed(Number(speedSelect.value));
   });
 
-  // Collapsible 2nd toolbar row toggled via bottom-center V chevron handle
-  toggleEventsRowBtn.addEventListener('click', () => {
-    const nextExpanded = Boolean(eventsToolbarRow.hidden);
-    eventsToolbarRow.hidden = !nextExpanded;
-    toggleEventsRowBtn.setAttribute('aria-expanded', String(nextExpanded));
-    toggleEventsRowBtn.classList.toggle('is-expanded', nextExpanded);
-    toggleEventsRowBtn.title = nextExpanded
+  // Collapsible 2nd toolbar row toggled via bottom-center V chevron handle (persisted in localStorage)
+  function setEventsDrawerExpanded(expanded: boolean): void {
+    eventsToolbarRow.hidden = !expanded;
+    toggleEventsRowBtn.setAttribute('aria-expanded', String(expanded));
+    toggleEventsRowBtn.classList.toggle('is-expanded', expanded);
+    toggleEventsRowBtn.title = expanded
       ? 'Hide event insert buttons'
       : 'Show event insert buttons';
+  }
+
+  try {
+    setEventsDrawerExpanded(window.localStorage.getItem(EVENTS_DRAWER_STORAGE_KEY) === '1');
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+
+  toggleEventsRowBtn.addEventListener('click', () => {
+    const nextExpanded = Boolean(eventsToolbarRow.hidden);
+    setEventsDrawerExpanded(nextExpanded);
+    try {
+      window.localStorage.setItem(EVENTS_DRAWER_STORAGE_KEY, nextExpanded ? '1' : '0');
+    } catch {
+      // Ignore storage errors.
+    }
   });
 
   for (const btn of insertEventBtns) {
