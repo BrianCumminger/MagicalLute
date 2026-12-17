@@ -380,7 +380,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     for (const opt of options) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `len-btn${opt.frames === selectedDuration ? ' is-active' : ''}`;
+      btn.className = `btn btn-len${opt.frames === selectedDuration ? ' is-active' : ''}`;
       btn.dataset.lenFrames = String(opt.frames);
 
       // Show frame count + optional bar fraction hint when it divides barFrames cleanly

@@ -65,7 +65,7 @@ export function createEnvelopeDialogController(
   for (let p = 0; p < 16; p++) {
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = 'env-card';
+    card.className = 'btn btn-env-card';
     card.dataset.patternIdx = String(p);
     card.title = ENV_PATTERN_LABELS[p];
 

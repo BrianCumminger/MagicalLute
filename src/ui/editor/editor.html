@@ -1,10 +1,10 @@
 <div class="daw-editor">
   <!-- Row 1: Project / File Bar -->
-  <div class="daw-bar daw-menubar">
+  <div class="ui-surface daw-bar">
     <div class="daw-group">
       <input
         type="text"
-        class="title-input"
+        class="ui-field field-title"
         placeholder="Song Title"
         aria-label="Song Title"
         data-song-title
@@ -24,28 +24,28 @@
   </div>
 
   <!-- Row 2: Unified Tools + Undo/Redo + Note Length + Compact Transport Pane with collapsible drawer -->
-  <div class="daw-toolbar-pane">
+  <div class="ui-surface daw-toolbar-pane">
     <div class="daw-toolbar-row">
       <div class="daw-group">
         <span class="toolbar-label">Tool</span>
-        <div class="segmented" role="group" aria-label="Editing Tool">
+        <div class="ui-surface ui-surface-inset segmented" role="group" aria-label="Editing Tool">
           <button
             type="button"
-            class="seg-btn seg-icon-btn is-active"
+            class="btn btn-ghost btn-icon is-active"
             data-tool="insert"
             title="Insert / Draw (1)"
             aria-label="Insert / Draw"
           ></button>
           <button
             type="button"
-            class="seg-btn seg-icon-btn"
+            class="btn btn-ghost btn-icon"
             data-tool="select"
             title="Select / Move (2)"
             aria-label="Select / Move"
           ></button>
           <button
             type="button"
-            class="seg-btn seg-icon-btn"
+            class="btn btn-ghost btn-icon"
             data-tool="erase"
             title="Erase (3)"
             aria-label="Erase"
@@ -70,7 +70,7 @@
         ></button>
       </div>
 
-      <div class="daw-group note-length-group">
+      <div class="daw-group toolbar-divider">
         <span class="toolbar-label">Length</span>
         <button type="button" class="btn btn-xs" data-len-step="-1" title="Shorter valid length (-)">
           &minus;
@@ -96,10 +96,10 @@
           title="Stop"
           aria-label="Stop"
         ></button>
-        <span class="mono-pill" data-playhead-readout>0f (0.00s)</span>
+        <span class="ui-surface ui-surface-inset mono-pill" data-playhead-readout>0f (0.00s)</span>
         <label class="inline-field" title="Pitch-preserving playback speed">
           <span>Speed</span>
-          <select class="select-xs" data-speed-select>
+          <select class="ui-field" data-speed-select>
             <option value="0.25">0.25&times;</option>
             <option value="0.5">0.50&times;</option>
             <option value="0.75">0.75&times;</option>
@@ -147,11 +147,11 @@
         <span class="toolbar-label">Bar Lines</span>
         <label class="inline-field" title="Periodic bar line spacing in frames">
           <span>Length</span>
-          <input type="number" min="4" max="1024" step="1" value="64" class="input-xs" data-bar-frames />
+          <input type="number" min="4" max="1024" step="1" value="64" class="ui-field field-xs" data-bar-frames />
         </label>
         <label class="inline-field" title="Pickup bar offset in frames before Bar 1 begins">
           <span>Offset</span>
-          <input type="number" min="0" max="1024" step="1" value="0" class="input-xs" data-bar-offset-frames />
+          <input type="number" min="0" max="1024" step="1" value="0" class="ui-field field-xs" data-bar-offset-frames />
         </label>
         <button
           type="button"
@@ -167,7 +167,7 @@
     <!-- Centered V-shaped pull handle at the bottom edge of the pane -->
     <button
       type="button"
-      class="toolbar-chevron-handle"
+      class="btn btn-ghost toolbar-chevron-handle"
       data-action="toggle-events-row"
       aria-expanded="false"
       title="Show event insert buttons"
@@ -186,7 +186,7 @@
   </div>
 
   <!-- Row 3: Synchronized Song Events + Piano Roll Workspace -->
-  <div class="daw-workspace">
+  <div class="ui-surface ui-surface-alt daw-workspace">
     <!-- Top Section: Playhead Ruler + Song Events (Playback / Sq1 / Sq2) -->
     <div class="events-section">
       <div class="events-sidebar">
@@ -213,42 +213,42 @@
     <div class="notes-section">
       <!-- Far Left: Channel Toggle Buttons (Enable / Dim / Disable + Active Edit Channel) -->
       <aside class="channel-sidebar">
-        <div class="channel-box is-editing" data-channel-box="sq1">
-          <button type="button" class="channel-select-btn" data-active-channel="sq1">
+        <div class="ui-surface channel-box is-editing" data-channel-box="sq1">
+          <button type="button" class="btn btn-ghost channel-select-btn" data-active-channel="sq1">
             <span class="swatch swatch-sq1"></span>
             <span class="ch-title">Sq1</span>
             <span class="ch-sub">25%</span>
           </button>
           <div class="mode-toggle" role="group" aria-label="Square 1 visibility">
-            <button type="button" class="mode-btn is-active" data-ch-mode="sq1:enabled">On</button>
-            <button type="button" class="mode-btn" data-ch-mode="sq1:dimmed">Dim</button>
-            <button type="button" class="mode-btn" data-ch-mode="sq1:disabled">Off</button>
+            <button type="button" class="btn btn-mode is-active" data-ch-mode="sq1:enabled">On</button>
+            <button type="button" class="btn btn-mode" data-ch-mode="sq1:dimmed">Dim</button>
+            <button type="button" class="btn btn-mode" data-ch-mode="sq1:disabled">Off</button>
           </div>
         </div>
 
-        <div class="channel-box" data-channel-box="sq2">
-          <button type="button" class="channel-select-btn" data-active-channel="sq2">
+        <div class="ui-surface channel-box" data-channel-box="sq2">
+          <button type="button" class="btn btn-ghost channel-select-btn" data-active-channel="sq2">
             <span class="swatch swatch-sq2"></span>
             <span class="ch-title">Sq2</span>
             <span class="ch-sub">12.5%</span>
           </button>
           <div class="mode-toggle" role="group" aria-label="Square 2 visibility">
-            <button type="button" class="mode-btn is-active" data-ch-mode="sq2:enabled">On</button>
-            <button type="button" class="mode-btn" data-ch-mode="sq2:dimmed">Dim</button>
-            <button type="button" class="mode-btn" data-ch-mode="sq2:disabled">Off</button>
+            <button type="button" class="btn btn-mode is-active" data-ch-mode="sq2:enabled">On</button>
+            <button type="button" class="btn btn-mode" data-ch-mode="sq2:dimmed">Dim</button>
+            <button type="button" class="btn btn-mode" data-ch-mode="sq2:disabled">Off</button>
           </div>
         </div>
 
-        <div class="channel-box" data-channel-box="tri">
-          <button type="button" class="channel-select-btn" data-active-channel="tri">
+        <div class="ui-surface channel-box" data-channel-box="tri">
+          <button type="button" class="btn btn-ghost channel-select-btn" data-active-channel="tri">
             <span class="swatch swatch-tri"></span>
             <span class="ch-title">Tri</span>
             <span class="ch-sub">Bass</span>
           </button>
           <div class="mode-toggle" role="group" aria-label="Triangle visibility">
-            <button type="button" class="mode-btn is-active" data-ch-mode="tri:enabled">On</button>
-            <button type="button" class="mode-btn" data-ch-mode="tri:dimmed">Dim</button>
-            <button type="button" class="mode-btn" data-ch-mode="tri:disabled">Off</button>
+            <button type="button" class="btn btn-mode is-active" data-ch-mode="tri:enabled">On</button>
+            <button type="button" class="btn btn-mode" data-ch-mode="tri:dimmed">Dim</button>
+            <button type="button" class="btn btn-mode" data-ch-mode="tri:disabled">Off</button>
           </div>
         </div>
       </aside>
@@ -282,24 +282,24 @@
   </div>
 
   <!-- Footer Status Bar -->
-  <div class="daw-statusbar">
+  <div class="ui-surface ui-surface-alt daw-statusbar">
     <span class="status-text" data-editor-status>Ready</span>
     <span class="status-cursor" data-cursor-readout></span>
   </div>
 
   <!-- Modal 1: Playback Event Editor (Tempo Change / Finite or Infinite Loop) -->
-  <dialog class="daw-dialog" data-playback-dialog>
+  <dialog class="ui-surface daw-dialog" data-playback-dialog>
     <form method="dialog" class="dialog-form" data-playback-form>
       <h3 data-pb-dialog-title>Insert Playback Event</h3>
       <div class="dialog-body">
         <label class="dialog-field" data-pb-frame-wrap>
           <span>Frame</span>
-          <input type="number" min="0" step="1" class="input-sm" data-pb-frame />
+          <input type="number" min="0" step="1" class="ui-field field-sm" data-pb-frame />
         </label>
 
         <label class="dialog-field" data-pb-action-wrap>
           <span>Action</span>
-          <select class="select-md" data-pb-action>
+          <select class="ui-field field-select" data-pb-action>
             <option value="tempo">Tempo Change ($F9-$FE)</option>
             <option value="loop">Loop ($D0-$D7)</option>
           </select>
@@ -308,7 +308,7 @@
         <div class="dialog-section" data-pb-tempo-section>
           <label class="dialog-field">
             <span>Tempo Table</span>
-            <select class="select-md" data-pb-tempo-value>
+            <select class="ui-field field-select" data-pb-tempo-value>
               <option value="0">Tempo 0 ($F9) &mdash; 12..192f</option>
               <option value="1">Tempo 1 ($FA) &mdash; 7..120f</option>
               <option value="2">Tempo 2 ($FB) &mdash; 3..144f</option>
@@ -323,16 +323,16 @@
           <div class="dialog-row">
             <label class="dialog-field">
               <span>Start Frame</span>
-              <input type="number" min="0" step="1" class="input-sm" data-pb-loop-start />
+              <input type="number" min="0" step="1" class="ui-field field-sm" data-pb-loop-start />
             </label>
             <label class="dialog-field">
               <span>End Frame</span>
-              <input type="number" min="1" step="1" class="input-sm" data-pb-loop-end />
+              <input type="number" min="1" step="1" class="ui-field field-sm" data-pb-loop-end />
             </label>
           </div>
           <label class="dialog-field">
             <span>Loop Repeat Count</span>
-            <select class="select-md" data-pb-loop-count>
+            <select class="ui-field field-select" data-pb-loop-count>
               <option value="0">Infinite ($D0) &mdash; song loop</option>
               <option value="1">1&times; repeat ($D1) &mdash; plays 2&times; total</option>
               <option value="2">2&times; repeat ($D2) &mdash; plays 3&times; total</option>
@@ -345,7 +345,7 @@
           </label>
         </div>
 
-        <div class="status-box is-error" data-pb-error hidden></div>
+        <div class="ui-surface ui-surface-inset status-box is-error" data-pb-error hidden></div>
       </div>
 
       <div class="dialog-actions">
@@ -358,14 +358,14 @@
   </dialog>
 
   <!-- Modal 2: Dedicated Sq1 / Sq2 Envelope Event Editor (Visual + Audio Preview) -->
-  <dialog class="daw-dialog daw-dialog-env" data-envelope-dialog>
+  <dialog class="ui-surface daw-dialog daw-dialog-env" data-envelope-dialog>
     <form method="dialog" class="dialog-form" data-env-form>
       <h3 data-env-dialog-title>Insert Sq1 Envelope Event</h3>
       <div class="dialog-body">
         <div class="env-top-row">
           <label class="inline-field">
             <span>Frame</span>
-            <input type="number" min="0" step="1" class="input-sm" data-env-frame />
+            <input type="number" min="0" step="1" class="ui-field field-sm" data-env-frame />
           </label>
           <label class="inline-check">
             <input type="checkbox" checked data-env-apply-pattern />
@@ -380,7 +380,7 @@
           </button>
         </div>
 
-        <div class="env-preview-box">
+        <div class="ui-surface ui-surface-inset env-preview-box">
           <div class="env-preview-caption" data-env-preview-label></div>
           <canvas width="520" height="96" class="env-preview-canvas" data-env-preview-canvas></canvas>
         </div>
@@ -417,8 +417,8 @@
     </form>
   </dialog>
 
-  <!-- Modal 2: Import Raw FF1 Hex into Piano Roll -->
-  <dialog class="daw-dialog daw-dialog-wide" data-import-hex-dialog>
+  <!-- Modal 3: Import Raw FF1 Hex into Piano Roll -->
+  <dialog class="ui-surface daw-dialog daw-dialog-wide" data-import-hex-dialog>
     <form method="dialog" class="dialog-form" data-import-hex-form>
       <h3>Import FF1 Hex into Editor</h3>
       <p class="panel-desc">
@@ -431,33 +431,33 @@
             <strong>Square 1</strong>
             <label class="inline-field">
               <span>Base $</span>
-              <input type="text" value="8000" maxlength="6" class="input-hex-addr" data-imp-base="sq1" />
+              <input type="text" value="8000" maxlength="6" class="ui-field field-hex" data-imp-base="sq1" />
             </label>
           </div>
-          <textarea rows="4" class="hex-textarea" spellcheck="false" data-imp-hex="sq1"></textarea>
+          <textarea rows="4" class="ui-field field-textarea" spellcheck="false" data-imp-hex="sq1"></textarea>
         </div>
         <div class="dialog-track">
           <div class="dialog-track-head">
             <strong>Square 2</strong>
             <label class="inline-field">
               <span>Base $</span>
-              <input type="text" value="9000" maxlength="6" class="input-hex-addr" data-imp-base="sq2" />
+              <input type="text" value="9000" maxlength="6" class="ui-field field-hex" data-imp-base="sq2" />
             </label>
           </div>
-          <textarea rows="4" class="hex-textarea" spellcheck="false" data-imp-hex="sq2"></textarea>
+          <textarea rows="4" class="ui-field field-textarea" spellcheck="false" data-imp-hex="sq2"></textarea>
         </div>
         <div class="dialog-track">
           <div class="dialog-track-head">
             <strong>Triangle</strong>
             <label class="inline-field">
               <span>Base $</span>
-              <input type="text" value="A000" maxlength="6" class="input-hex-addr" data-imp-base="tri" />
+              <input type="text" value="A000" maxlength="6" class="ui-field field-hex" data-imp-base="tri" />
             </label>
           </div>
-          <textarea rows="4" class="hex-textarea" spellcheck="false" data-imp-hex="tri"></textarea>
+          <textarea rows="4" class="ui-field field-textarea" spellcheck="false" data-imp-hex="tri"></textarea>
         </div>
       </div>
-      <div class="status-box" data-imp-status hidden></div>
+      <div class="ui-surface ui-surface-inset status-box" data-imp-status hidden></div>
       <div class="dialog-actions">
         <span class="dialog-spacer"></span>
         <button type="button" class="btn btn-sm" data-imp-cancel>Cancel</button>
@@ -466,8 +466,8 @@
     </form>
   </dialog>
 
-  <!-- Modal 3: Export Compiled FF1 Hex -->
-  <dialog class="daw-dialog daw-dialog-wide" data-export-hex-dialog>
+  <!-- Modal 4: Export Compiled FF1 Hex -->
+  <dialog class="ui-surface daw-dialog daw-dialog-wide" data-export-hex-dialog>
     <div class="dialog-form">
       <h3>Export Compiled FF1 Hex</h3>
       <p class="panel-desc">
@@ -481,12 +481,12 @@
             <div class="daw-group">
               <label class="inline-field">
                 <span>Target $</span>
-                <input type="text" value="8000" maxlength="6" class="input-hex-addr" data-exp-base="sq1" />
+                <input type="text" value="8000" maxlength="6" class="ui-field field-hex" data-exp-base="sq1" />
               </label>
               <button type="button" class="btn btn-xs" data-exp-copy="sq1">Copy</button>
             </div>
           </div>
-          <textarea rows="4" class="hex-textarea" readonly spellcheck="false" data-exp-hex="sq1"></textarea>
+          <textarea rows="4" class="ui-field field-textarea" readonly spellcheck="false" data-exp-hex="sq1"></textarea>
         </div>
         <div class="dialog-track">
           <div class="dialog-track-head">
@@ -494,12 +494,12 @@
             <div class="daw-group">
               <label class="inline-field">
                 <span>Target $</span>
-                <input type="text" value="9000" maxlength="6" class="input-hex-addr" data-exp-base="sq2" />
+                <input type="text" value="9000" maxlength="6" class="ui-field field-hex" data-exp-base="sq2" />
               </label>
               <button type="button" class="btn btn-xs" data-exp-copy="sq2">Copy</button>
             </div>
           </div>
-          <textarea rows="4" class="hex-textarea" readonly spellcheck="false" data-exp-hex="sq2"></textarea>
+          <textarea rows="4" class="ui-field field-textarea" readonly spellcheck="false" data-exp-hex="sq2"></textarea>
         </div>
         <div class="dialog-track">
           <div class="dialog-track-head">
@@ -507,15 +507,15 @@
             <div class="daw-group">
               <label class="inline-field">
                 <span>Target $</span>
-                <input type="text" value="A000" maxlength="6" class="input-hex-addr" data-exp-base="tri" />
+                <input type="text" value="A000" maxlength="6" class="ui-field field-hex" data-exp-base="tri" />
               </label>
               <button type="button" class="btn btn-xs" data-exp-copy="tri">Copy</button>
             </div>
           </div>
-          <textarea rows="4" class="hex-textarea" readonly spellcheck="false" data-exp-hex="tri"></textarea>
+          <textarea rows="4" class="ui-field field-textarea" readonly spellcheck="false" data-exp-hex="tri"></textarea>
         </div>
       </div>
-      <div class="status-box" data-exp-status></div>
+      <div class="ui-surface ui-surface-inset status-box" data-exp-status></div>
       <div class="dialog-actions">
         <span class="dialog-spacer"></span>
         <button type="button" class="btn btn-sm btn-primary" data-exp-close>Close</button>
