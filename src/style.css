@@ -43,6 +43,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body,
 #app {
@@ -405,10 +409,6 @@ code {
   gap: 0.65rem;
   padding: 0.45rem 0.75rem 0.3rem;
   border-top: 1px solid #282e3d;
-}
-
-.daw-events-drawer[hidden] {
-  display: none;
 }
 
 .toolbar-chevron-handle {
