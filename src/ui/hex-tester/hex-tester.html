@@ -1,0 +1,129 @@
+<div class="hex-tester">
+  <section class="panel">
+    <div class="panel-header-row">
+      <div>
+        <h2>Hex Song Loader</h2>
+        <p class="panel-desc">
+          Enter each track's hex bytes and its base address. Loop pointers are automatically
+          rebased into fixed playback slots (<code>$8000</code>, <code>$9000</code>,
+          <code>$A000</code>).
+        </p>
+      </div>
+      <div class="preset-row">
+        <button type="button" class="btn btn-sm" data-action="load-demo">
+          Load Demo Song
+        </button>
+        <button type="button" class="btn btn-sm" data-action="clear-all">
+          Clear
+        </button>
+      </div>
+    </div>
+
+    <div class="tracks-grid">
+      <div class="track-card">
+        <div class="track-card-header">
+          <strong>Square 1 (25% duty)</strong>
+          <div class="track-header-right">
+            <span class="byte-count" data-byte-count="sq1">0 B</span>
+            <label class="mute-pill">
+              <input type="checkbox" data-mute="sq1" />
+              <span>Mute</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="addr-row">
+          <label class="addr-field">
+            <span>Base Address $</span>
+            <input type="text" maxlength="6" value="8000" class="input-hex-addr" data-addr="sq1" />
+          </label>
+        </div>
+
+        <textarea
+          class="hex-textarea"
+          rows="5"
+          spellcheck="false"
+          placeholder="Paste hex bytes (e.g. FE D9 E0 07 27 47 FF)..."
+          data-hex="sq1"
+        ></textarea>
+
+        <div class="telemetry-bar" data-telemetry="sq1">Inactive</div>
+      </div>
+
+      <div class="track-card">
+        <div class="track-card-header">
+          <strong>Square 2 (12.5% duty)</strong>
+          <div class="track-header-right">
+            <span class="byte-count" data-byte-count="sq2">0 B</span>
+            <label class="mute-pill">
+              <input type="checkbox" data-mute="sq2" />
+              <span>Mute</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="addr-row">
+          <label class="addr-field">
+            <span>Base Address $</span>
+            <input type="text" maxlength="6" value="9000" class="input-hex-addr" data-addr="sq2" />
+          </label>
+        </div>
+
+        <textarea
+          class="hex-textarea"
+          rows="5"
+          spellcheck="false"
+          placeholder="Paste hex bytes (e.g. FE D9 E0 07 27 47 FF)..."
+          data-hex="sq2"
+        ></textarea>
+
+        <div class="telemetry-bar" data-telemetry="sq2">Inactive</div>
+      </div>
+
+      <div class="track-card">
+        <div class="track-card-header">
+          <strong>Triangle (32-step)</strong>
+          <div class="track-header-right">
+            <span class="byte-count" data-byte-count="tri">0 B</span>
+            <label class="mute-pill">
+              <input type="checkbox" data-mute="tri" />
+              <span>Mute</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="addr-row">
+          <label class="addr-field">
+            <span>Base Address $</span>
+            <input type="text" maxlength="6" value="A000" class="input-hex-addr" data-addr="tri" />
+          </label>
+        </div>
+
+        <textarea
+          class="hex-textarea"
+          rows="5"
+          spellcheck="false"
+          placeholder="Paste hex bytes (e.g. FE D9 E0 07 27 47 FF)..."
+          data-hex="tri"
+        ></textarea>
+
+        <div class="telemetry-bar" data-telemetry="tri">Inactive</div>
+      </div>
+    </div>
+
+    <div class="loader-footer">
+      <button type="button" class="btn btn-primary" data-action="load-play">
+        Load &amp; Play
+      </button>
+      <button type="button" class="btn" data-action="load-only">
+        Load Only
+      </button>
+    </div>
+
+    <div class="status-box" data-loader-status>
+      Enter hex and base address for each channel, then click "Load &amp; Play".
+    </div>
+  </section>
+
+  <div data-transport-root></div>
+</div>

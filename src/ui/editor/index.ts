@@ -1,0 +1,1444 @@
+import eraseIconSvg from '../../assets/icons/erase.svg?raw';
+import insertIconSvg from '../../assets/icons/insert.svg?raw';
+import playIconSvg from '../../assets/icons/play.svg?raw';
+import redoIconSvg from '../../assets/icons/redo.svg?raw';
+import selectIconSvg from '../../assets/icons/select.svg?raw';
+import stopIconSvg from '../../assets/icons/stop.svg?raw';
+import undoIconSvg from '../../assets/icons/undo.svg?raw';
+import type { ApuSynth } from '../../apu/index.ts';
+import {
+  CHANNEL_MODE_GAIN,
+  NoteAuditioner,
+  SongStore,
+} from '../../editor/index.ts';
+import { NTSC_FRAME_RATE } from '../../engine/index.ts';
+import {
+  FIXED_CHANNEL_BASE,
+  detectTrailingLoopBaseAddress,
+  formatHexAddress,
+  loadHexTracks,
+  parseHexAddress,
+  parseHexBytes,
+} from '../../memory/index.ts';
+import {
+  compileSong,
+  createEmptySong,
+  decompileTracks,
+  deserializeSong,
+  engineFrameToTimelineFrame,
+  formatPitchName,
+  getSortedTempoDurations,
+  getTempoAtFrame,
+  getTempoDurations,
+  isPitchInRange,
+  isValidInsertFrame,
+  serializeSong,
+  snapToValidDuration,
+  stepDuration,
+  timelineFrameToEngineFrame,
+  type ChannelMode,
+  type CompiledSong,
+  type Song,
+  type SongNote,
+  type SquareChannelId,
+} from '../../model/index.ts';
+import type { PlaybackTransport, TransportState } from '../../transport/index.ts';
+import { CHANNELS, type ChannelId } from '../../types/index.ts';
+import { mountTemplate } from '../template.ts';
+import templateHtml from './editor.html?raw';
+import { createEnvelopeDialogController } from './envelope-dialog.ts';
+import {
+  EVENT_ROW_HEIGHT,
+  KEY_ROW_HEIGHT,
+  ROLL_CONTENT_HEIGHT,
+  RULER_HEIGHT,
+  frameToX,
+  pitchToRowY,
+  renderEventsCanvas,
+  renderKeyboardCanvas,
+  renderPianoRollCanvas,
+  rowYToPitch,
+  xToFrame,
+  type EventChipHit,
+  type HoverInsertPreview,
+  type RenderViewport,
+  type SelectionMarquee,
+} from './piano-roll-renderer.ts';
+
+type EditorTool = 'insert' | 'select' | 'erase';
+
+export interface EditorMountOptions {
+  readonly store: SongStore;
+  readonly transport: PlaybackTransport;
+  readonly apu: ApuSynth;
+}
+
+type DragInteraction =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'scrub-playhead' }
+  | { readonly kind: 'pan'; readonly startClientX: number; readonly startClientY: number; readonly origScrollX: number; readonly origScrollY: number }
+  | { readonly kind: 'insert-drag'; readonly noteId: string; readonly startFrame: number; readonly pitch: number }
+  | { readonly kind: 'resize-note'; readonly noteId: string; readonly startFrame: number }
+  | { readonly kind: 'move-notes'; readonly anchorFrame: number; readonly anchorPitch: number; readonly appliedDf: number; readonly appliedDp: number }
+  | { readonly kind: 'marquee'; readonly startFrame: number; readonly startPitch: number }
+  | { readonly kind: 'erase-drag' };
+
+/**
+ * Converts a raw SVG icon using `currentColor` into a high-contrast CSS cursor
+ * data-URI with explicit width/height and a dark outline so it stays visible
+ * against the dark piano roll.
+ */
+function buildSvgCursor(
+  rawSvg: string,
+  hotspotX: number,
+  hotspotY: number,
+  fallback: string,
+): string {
+  const styled = rawSvg
+    .replace('<svg ', '<svg width="22" height="22" ')
+    .replaceAll('currentColor', '#f0f4ff')
+    .replace('<path ', '<path stroke="#12141a" stroke-width="0.9" paint-order="stroke" ');
+  return `url("data:image/svg+xml,${encodeURIComponent(styled)}") ${hotspotX} ${hotspotY}, ${fallback}`;
+}
+
+export function mountDawEditor(container: HTMLElement, options: EditorMountOptions): () => void {
+  const { store, transport, apu } = options;
+  const auditioner = new NoteAuditioner(apu);
+
+  mountTemplate(container, templateHtml);
+
+  // Query DOM elements
+  const titleInput = container.querySelector<HTMLInputElement>('[data-song-title]')!;
+  const newBtn = container.querySelector<HTMLButtonElement>('[data-action="new-song"]')!;
+  const saveJsonBtn = container.querySelector<HTMLButtonElement>('[data-action="save-json"]')!;
+  const loadJsonBtn = container.querySelector<HTMLButtonElement>('[data-action="load-json"]')!;
+  const jsonFileInput = container.querySelector<HTMLInputElement>('[data-json-file-input]')!;
+  const openImportHexBtn = container.querySelector<HTMLButtonElement>('[data-action="open-import-hex"]')!;
+  const openExportHexBtn = container.querySelector<HTMLButtonElement>('[data-action="open-export-hex"]')!;
+
+  const undoBtn = container.querySelector<HTMLButtonElement>('[data-action="undo"]')!;
+  const redoBtn = container.querySelector<HTMLButtonElement>('[data-action="redo"]')!;
+  const barFromSelBtn = container.querySelector<HTMLButtonElement>('[data-action="bar-from-selection"]')!;
+  const barFramesInput = container.querySelector<HTMLInputElement>('[data-bar-frames]')!;
+  const barOffsetInput = container.querySelector<HTMLInputElement>('[data-bar-offset-frames]')!;
+  const zoomSlider = container.querySelector<HTMLInputElement>('[data-zoom-slider]')!;
+  const zoomStepBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-zoom-step]'));
+  const followCheck = container.querySelector<HTMLInputElement>('[data-follow-playhead]')!;
+
+  const toolBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-tool]'));
+  const lengthBtnsContainer = container.querySelector<HTMLElement>('[data-length-buttons]')!;
+  const lenStepBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-len-step]'));
+
+  // Populate tool selector buttons with SVG icons from src/assets/icons/
+  const toolIconMap: Record<EditorTool, string> = {
+    insert: insertIconSvg,
+    select: selectIconSvg,
+    erase: eraseIconSvg,
+  };
+  for (const btn of toolBtns) {
+    const tool = btn.dataset.tool as EditorTool;
+    mountTemplate(btn, toolIconMap[tool]);
+  }
+
+  const togglePlayBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-play"]')!;
+  const stopPlayBtn = container.querySelector<HTMLButtonElement>('[data-action="stop-play"]')!;
+  const playheadReadout = container.querySelector<HTMLElement>('[data-playhead-readout]')!;
+  const speedSelect = container.querySelector<HTMLSelectElement>('[data-speed-select]')!;
+  const toggleEventsRowBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-events-row"]')!;
+  const eventsToolbarRow = container.querySelector<HTMLElement>('[data-events-toolbar-row]')!;
+  const insertEventBtns = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[data-insert-event]'),
+  );
+
+  // Mount SVG icons for Undo / Redo and Play / Stop buttons
+  mountTemplate(undoBtn, undoIconSvg);
+  mountTemplate(redoBtn, redoIconSvg);
+  mountTemplate(togglePlayBtn, playIconSvg);
+  mountTemplate(stopPlayBtn, stopIconSvg);
+
+  const eventsCanvas = container.querySelector<HTMLCanvasElement>('[data-events-canvas]')!;
+  const keyboardCanvas = container.querySelector<HTMLCanvasElement>('[data-keyboard-canvas]')!;
+  const rollCanvas = container.querySelector<HTMLCanvasElement>('[data-roll-canvas]')!;
+  const rollWrap = container.querySelector<HTMLElement>('[data-roll-wrap]')!;
+  const hscrollContainer = container.querySelector<HTMLElement>('[data-hscroll-container]')!;
+  const hscrollContent = container.querySelector<HTMLElement>('[data-hscroll-content]')!;
+
+  // Bind custom insert & erase cursors directly from src/assets/icons/*.svg (select keeps default cursor)
+  rollCanvas.style.setProperty(
+    '--cursor-insert',
+    buildSvgCursor(insertIconSvg, 3, 19, 'crosshair'),
+  );
+  rollCanvas.style.setProperty(
+    '--cursor-erase',
+    buildSvgCursor(eraseIconSvg, 3, 19, 'pointer'),
+  );
+
+  const statusEl = container.querySelector<HTMLElement>('[data-editor-status]')!;
+  const cursorReadout = container.querySelector<HTMLElement>('[data-cursor-readout]')!;
+
+  // Playback Event Dialog elements
+  const playbackDialog = container.querySelector<HTMLDialogElement>('[data-playback-dialog]')!;
+  const playbackForm = container.querySelector<HTMLFormElement>('[data-playback-form]')!;
+  const pbDialogTitle = container.querySelector<HTMLElement>('[data-pb-dialog-title]')!;
+  const pbFrameWrap = container.querySelector<HTMLElement>('[data-pb-frame-wrap]')!;
+  const pbFrameInput = container.querySelector<HTMLInputElement>('[data-pb-frame]')!;
+  const pbActionWrap = container.querySelector<HTMLElement>('[data-pb-action-wrap]')!;
+  const pbActionSelect = container.querySelector<HTMLSelectElement>('[data-pb-action]')!;
+  const pbTempoSection = container.querySelector<HTMLElement>('[data-pb-tempo-section]')!;
+  const pbTempoValue = container.querySelector<HTMLSelectElement>('[data-pb-tempo-value]')!;
+  const pbLoopSection = container.querySelector<HTMLElement>('[data-pb-loop-section]')!;
+  const pbLoopStart = container.querySelector<HTMLInputElement>('[data-pb-loop-start]')!;
+  const pbLoopEnd = container.querySelector<HTMLInputElement>('[data-pb-loop-end]')!;
+  const pbLoopCount = container.querySelector<HTMLSelectElement>('[data-pb-loop-count]')!;
+  const pbErrorEl = container.querySelector<HTMLElement>('[data-pb-error]')!;
+  const pbDeleteBtn = container.querySelector<HTMLButtonElement>('[data-pb-delete]')!;
+  const pbCancelBtn = container.querySelector<HTMLButtonElement>('[data-pb-cancel]')!;
+
+  // Dedicated Envelope Event Dialog controller (Sq1 / Sq2)
+  const envelopeDialogEl = container.querySelector<HTMLDialogElement>('[data-envelope-dialog]')!;
+  const envelopeDialog = createEnvelopeDialogController(
+    envelopeDialogEl,
+    store,
+    auditioner,
+    () => {
+      if (transport.getState().status === 'playing') {
+        transport.pause();
+      }
+    },
+  );
+
+  // Import Hex Dialog elements
+  const importDialog = container.querySelector<HTMLDialogElement>('[data-import-hex-dialog]')!;
+  const importForm = container.querySelector<HTMLFormElement>('[data-import-hex-form]')!;
+  const impCancelBtn = container.querySelector<HTMLButtonElement>('[data-imp-cancel]')!;
+  const impStatusEl = container.querySelector<HTMLElement>('[data-imp-status]')!;
+
+  // Export Hex Dialog elements
+  const exportDialog = container.querySelector<HTMLDialogElement>('[data-export-hex-dialog]')!;
+  const expCloseBtn = container.querySelector<HTMLButtonElement>('[data-exp-close]')!;
+  const expStatusEl = container.querySelector<HTMLElement>('[data-exp-status]')!;
+
+  // UI view state
+  let activeTool: EditorTool = 'insert';
+  let activeChannel: ChannelId = 'sq1';
+  let selectedDuration = 8; // updated dynamically for active tempo
+  let pxPerFrame = Number(zoomSlider.value);
+  let scrollX = 0;
+  // Center vertical scroll roughly around C4 (MIDI 60)
+  let scrollY = Math.max(0, pitchToRowY(68));
+  let playheadFrame = 0;
+  let selectedNoteIds = new Set<string>();
+  let hoveredEraseNoteId: string | null = null;
+  let hoverInsert: HoverInsertPreview | null = null;
+  let marquee: SelectionMarquee | null = null;
+  let hoveredKeyPitch: number | null = null;
+  let eventHits: EventChipHit[] = [];
+  let drag: DragInteraction = { kind: 'none' };
+  let lastTempoForToolbar = -1;
+  let lastBarForToolbar = -1;
+  let syncingHScroll = false;
+  let lastLoadedCompiled: CompiledSong | null = null;
+
+  // Import dialog tracking for default vs user-edited base addresses
+  const importBaseUserEdited: Record<ChannelId, boolean> = {
+    sq1: false,
+    sq2: false,
+    tri: false,
+  };
+
+  // Playback dialog edit context
+  type PlaybackEditTarget =
+    | { readonly mode: 'insert' }
+    | { readonly mode: 'edit-tempo'; readonly originalFrame: number }
+    | { readonly mode: 'edit-infinite-loop' }
+    | { readonly mode: 'edit-finite-loop'; readonly loopId: string };
+
+  let pbEditTarget: PlaybackEditTarget = { mode: 'insert' };
+
+  /** Maps monotonically increasing engine frames back to the visual timeline frame (wrapping through finite + infinite loops). */
+  function toVisualFrame(rawEngineFrame: number, song: Song): number {
+    return engineFrameToTimelineFrame(rawEngineFrame, song.finiteLoops, song.loop);
+  }
+
+  /** Returns the [startFrame, endFrame] span of the currently selected notes, or null if none selected. */
+  function getSelectionBounds(): { readonly startFrame: number; readonly endFrame: number } | null {
+    if (selectedNoteIds.size === 0) return null;
+    const notes = getSong().tracks[activeChannel].notes.filter((n) => selectedNoteIds.has(n.id));
+    if (notes.length === 0) return null;
+    let minStart = Infinity;
+    let maxEnd = 0;
+    for (const n of notes) {
+      if (n.startFrame < minStart) minStart = n.startFrame;
+      const end = n.startFrame + n.durationFrames;
+      if (end > maxEnd) maxEnd = end;
+    }
+    return maxEnd > minStart ? { startFrame: minStart, endFrame: maxEnd } : null;
+  }
+
+  function getSong(): Song {
+    return store.getSnapshot().song;
+  }
+
+  function getActiveTempo(): number {
+    return getTempoAtFrame(getSong().tempoEvents, playheadFrame);
+  }
+
+  function getTimelineMaxFrames(): number {
+    const song = getSong();
+    let maxEnd = song.loop ? song.loop.endFrame : 0;
+    for (const ch of CHANNELS) {
+      for (const n of song.tracks[ch].notes) {
+        maxEnd = Math.max(maxEnd, n.startFrame + n.durationFrames);
+      }
+    }
+    return Math.max(512, maxEnd + song.barFrames * 4);
+  }
+
+  function clampScroll(): void {
+    const viewW = rollWrap.clientWidth || 600;
+    const viewH = rollWrap.clientHeight || 400;
+    const maxScrollX = Math.max(0, getTimelineMaxFrames() * pxPerFrame - viewW);
+    const maxScrollY = Math.max(0, ROLL_CONTENT_HEIGHT - viewH);
+    scrollX = Math.max(0, Math.min(maxScrollX, scrollX));
+    scrollY = Math.max(0, Math.min(maxScrollY, scrollY));
+
+    hscrollContent.style.width = `${Math.ceil(getTimelineMaxFrames() * pxPerFrame)}px`;
+    if (Math.abs(hscrollContainer.scrollLeft - scrollX) > 1) {
+      syncingHScroll = true;
+      hscrollContainer.scrollLeft = scrollX;
+      syncingHScroll = false;
+    }
+  }
+
+  function buildViewport(): RenderViewport {
+    return {
+      scrollX,
+      scrollY,
+      pxPerFrame,
+      playheadFrame,
+      activeChannel,
+      selectedNoteIds,
+      hoveredEraseNoteId,
+      hoverInsert,
+      marquee,
+      hoveredKeyPitch,
+    };
+  }
+
+  function redrawAll(): void {
+    clampScroll();
+    const song = getSong();
+    const vp = buildViewport();
+    eventHits = renderEventsCanvas(eventsCanvas, song, vp);
+    renderKeyboardCanvas(keyboardCanvas, vp);
+    renderPianoRollCanvas(rollCanvas, song, vp);
+  }
+
+  function rebuildLengthButtons(force = false): void {
+    const song = getSong();
+    const tempo = getActiveTempo();
+    if (!force && tempo === lastTempoForToolbar && song.barFrames === lastBarForToolbar) {
+      // Just update active button highlight
+      lengthBtnsContainer.querySelectorAll<HTMLButtonElement>('[data-len-frames]').forEach((b) => {
+        b.classList.toggle('is-active', Number(b.dataset.lenFrames) === selectedDuration);
+      });
+      return;
+    }
+
+    lastTempoForToolbar = tempo;
+    lastBarForToolbar = song.barFrames;
+    const options = getTempoDurations(tempo);
+
+    // Ensure selectedDuration exists in the current tempo table
+    if (!options.some((o) => o.frames === selectedDuration)) {
+      selectedDuration = snapToValidDuration(selectedDuration, tempo);
+    }
+
+    lengthBtnsContainer.replaceChildren();
+    for (const opt of options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `len-btn${opt.frames === selectedDuration ? ' is-active' : ''}`;
+      btn.dataset.lenFrames = String(opt.frames);
+
+      // Show frame count + optional bar fraction hint when it divides barFrames cleanly
+      const barDiv = song.barFrames / opt.frames;
+      const fracHint =
+        Number.isInteger(barDiv) && barDiv >= 1 && barDiv <= 32 ? ` (1/${barDiv})` : '';
+      btn.textContent = `${opt.frames}f`;
+      btn.title = `${opt.frames} frames${fracHint} — FF1 length code $${opt.lengthIndex.toString(16).toUpperCase()}`;
+
+      btn.addEventListener('click', () => {
+        selectedDuration = opt.frames;
+        rebuildLengthButtons();
+      });
+
+      lengthBtnsContainer.appendChild(btn);
+    }
+  }
+
+  function syncChannelSidebar(): void {
+    const song = getSong();
+    for (const ch of CHANNELS) {
+      const box = container.querySelector<HTMLElement>(`[data-channel-box="${ch}"]`);
+      box?.classList.toggle('is-editing', ch === activeChannel);
+
+      const mode = song.channelModes[ch];
+      for (const m of ['enabled', 'dimmed', 'disabled'] as const) {
+        const btn = container.querySelector<HTMLButtonElement>(`[data-ch-mode="${ch}:${m}"]`);
+        btn?.classList.toggle('is-active', mode === m);
+      }
+    }
+  }
+
+  function syncTransportFromStore(): void {
+    const snap = store.getSnapshot();
+    const song = snap.song;
+
+    // Apply 3-state channel gains live (enabled=1.0, dimmed=0.25, disabled=0.0) without interrupting playback.
+    for (const ch of CHANNELS) {
+      transport.setChannelGain(ch, CHANNEL_MODE_GAIN[song.channelModes[ch]]);
+    }
+
+    // Only reload the engine into transport when compiled bytecode actually changed.
+    if (snap.compiled && snap.compiled !== lastLoadedCompiled) {
+      lastLoadedCompiled = snap.compiled;
+      const tState = transport.getState();
+      const wasPlaying = tState.status === 'playing';
+      const visualFrame = toVisualFrame(tState.frame, song);
+
+      transport.load(
+        snap.compiled.loaded.memory,
+        snap.compiled.loaded.pointers,
+        snap.compiled.loaded.active,
+      );
+
+      if (visualFrame > 0 && visualFrame < snap.compiled.totalFrames) {
+        transport.seekToFrame(timelineFrameToEngineFrame(visualFrame, song.finiteLoops));
+      }
+      if (wasPlaying) {
+        void transport.play();
+      }
+    }
+  }
+
+  function syncUiFromStore(): void {
+    const snap = store.getSnapshot();
+    const song = snap.song;
+
+    if (document.activeElement !== titleInput) {
+      titleInput.value = song.title;
+    }
+    if (document.activeElement !== barFramesInput) {
+      barFramesInput.value = String(song.barFrames);
+    }
+    if (document.activeElement !== barOffsetInput) {
+      barOffsetInput.value = String(song.barOffsetFrames);
+    }
+
+    undoBtn.disabled = !snap.canUndo;
+    redoBtn.disabled = !snap.canRedo;
+
+    // Drop any selected IDs that no longer exist on activeChannel
+    const validIds = new Set(song.tracks[activeChannel].notes.map((n) => n.id));
+    for (const id of Array.from(selectedNoteIds)) {
+      if (!validIds.has(id)) selectedNoteIds.delete(id);
+    }
+    barFromSelBtn.disabled = selectedNoteIds.size === 0;
+
+    if (snap.compileError) {
+      statusEl.textContent = `Compile error: ${snap.compileError}`;
+      statusEl.classList.add('is-error');
+    } else if (snap.compiled) {
+      const wCount = snap.compiled.warnings.length;
+      const endMode = song.loop
+        ? `Loop $${song.loop.startFrame}f–${song.loop.endFrame}f ($D0)`
+        : `End ${snap.compiled.totalFrames}f (implicit $FF)`;
+      const totalBytes =
+        snap.compiled.tracks.sq1.length +
+        snap.compiled.tracks.sq2.length +
+        snap.compiled.tracks.tri.length;
+      statusEl.textContent =
+        `${endMode} | ${totalBytes} B total` +
+        (wCount > 0 ? ` | ${wCount} warning(s)` : ' | Auto-saved');
+      statusEl.classList.remove('is-error');
+    }
+
+    syncChannelSidebar();
+    rebuildLengthButtons();
+    redrawAll();
+  }
+
+  function setActiveTool(tool: EditorTool): void {
+    activeTool = tool;
+    if (tool !== 'insert') hoverInsert = null;
+    if (tool !== 'erase') hoveredEraseNoteId = null;
+    rollCanvas.style.cursor = '';
+    for (const btn of toolBtns) {
+      btn.classList.toggle('is-active', btn.dataset.tool === tool);
+    }
+    rollCanvas.dataset.tool = tool;
+    redrawAll();
+  }
+
+  function setActiveChannel(ch: ChannelId): void {
+    if (activeChannel === ch) return;
+    activeChannel = ch;
+    selectedNoteIds.clear();
+    hoveredEraseNoteId = null;
+    hoverInsert = null;
+    // Automatically enable a channel if the user explicitly clicks it to edit while disabled
+    if (getSong().channelModes[ch] === 'disabled') {
+      store.setChannelMode(ch, 'enabled');
+    }
+    barFromSelBtn.disabled = true;
+    syncChannelSidebar();
+    redrawAll();
+  }
+
+  function snapFrameForInsert(rawFrame: number, altFine: boolean): number {
+    const song = getSong();
+    const tempo = getTempoAtFrame(song.tempoEvents, Math.max(0, Math.floor(rawFrame)));
+    const smallest = getSortedTempoDurations(tempo)[0]?.frames ?? 1;
+    const step = altFine ? smallest : selectedDuration;
+    let snapped = Math.max(0, Math.round(rawFrame / step) * step);
+
+    // Magnetic snap to the end of the nearest note on the active channel (within 6 px)
+    const notes = song.tracks[activeChannel].notes;
+    let bestSnap = snapped;
+    let bestPxDist = 6;
+    for (const n of notes) {
+      const end = n.startFrame + n.durationFrames;
+      const distPx = Math.abs(rawFrame - end) * pxPerFrame;
+      if (distPx < bestPxDist) {
+        bestPxDist = distPx;
+        bestSnap = end;
+      }
+    }
+    return bestSnap;
+  }
+
+  function hitTestActiveNote(canvasX: number, canvasY: number): { note: SongNote; onRightEdge: boolean } | null {
+    const song = getSong();
+    // Dimmed and disabled channels are locked from editing (ghost layers).
+    if (song.channelModes[activeChannel] !== 'enabled') return null;
+
+    const notes = song.tracks[activeChannel].notes;
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      const rowY = pitchToRowY(n.pitch) - scrollY;
+      if (canvasY < rowY - 2 || canvasY > rowY + KEY_ROW_HEIGHT + 2) continue;
+
+      const x0 = frameToX(n.startFrame, scrollX, pxPerFrame);
+      const w = Math.max(8, n.durationFrames * pxPerFrame);
+      const x1 = x0 + w;
+
+      if (canvasX >= x0 - 7 && canvasX <= x1 + 4) {
+        const onRightEdge = w >= 12 && canvasX >= x1 - 7;
+        return { note: n, onRightEdge };
+      }
+    }
+    return null;
+  }
+
+  function syncPlaybackDialogVisibility(): void {
+    const action = pbActionSelect.value;
+    const isTempo = action === 'tempo';
+    pbTempoSection.hidden = !isTempo;
+    pbLoopSection.hidden = isTempo;
+    // Show Frame # only for Tempo Change; Loop has explicit Start/End Frame fields.
+    pbFrameWrap.hidden = !isTempo;
+    pbErrorEl.hidden = true;
+  }
+
+  function openPlaybackInsertDialog(frame: number, defaultAction: 'tempo' | 'loop' = 'tempo'): void {
+    const song = getSong();
+    pbEditTarget = { mode: 'insert' };
+    pbDialogTitle.textContent = 'Insert Playback Event';
+    pbActionWrap.hidden = false;
+    pbActionSelect.value = defaultAction;
+
+    pbFrameInput.value = String(frame);
+    pbFrameInput.disabled = false;
+    pbTempoValue.value = String(getTempoAtFrame(song.tempoEvents, frame));
+
+    const sel = getSelectionBounds();
+    pbLoopStart.value = String(sel ? sel.startFrame : frame);
+    pbLoopEnd.value = String(sel ? sel.endFrame : frame + song.barFrames);
+    pbLoopCount.value = song.loop === null ? '0' : '1';
+
+    pbDeleteBtn.hidden = true;
+    syncPlaybackDialogVisibility();
+    playbackDialog.showModal();
+  }
+
+  function openPlaybackEditDialog(hit: EventChipHit): void {
+    const song = getSong();
+    pbActionWrap.hidden = true;
+    pbErrorEl.hidden = true;
+
+    if (hit.kind === 'tempo') {
+      pbEditTarget = { mode: 'edit-tempo', originalFrame: hit.frame };
+      pbDialogTitle.textContent = 'Edit Tempo Change';
+      pbActionSelect.value = 'tempo';
+      pbFrameInput.value = String(hit.frame);
+      pbFrameInput.disabled = hit.frame === 0;
+      pbTempoValue.value = String(hit.value);
+      pbDeleteBtn.hidden = hit.frame === 0;
+    } else if (hit.kind === 'loop-infinite' && song.loop) {
+      pbEditTarget = { mode: 'edit-infinite-loop' };
+      pbDialogTitle.textContent = 'Edit Infinite Loop ($D0)';
+      pbActionSelect.value = 'loop';
+      pbLoopStart.value = String(song.loop.startFrame);
+      pbLoopEnd.value = String(song.loop.endFrame);
+      pbLoopCount.value = '0';
+      pbDeleteBtn.hidden = false;
+    } else if (hit.kind === 'loop-finite' && hit.loopId) {
+      const fl = song.finiteLoops.find((l) => l.id === hit.loopId);
+      if (!fl) return;
+      pbEditTarget = { mode: 'edit-finite-loop', loopId: fl.id };
+      pbDialogTitle.textContent = `Edit Finite Loop ($D${fl.repeatCount})`;
+      pbActionSelect.value = 'loop';
+      pbLoopStart.value = String(fl.startFrame);
+      pbLoopEnd.value = String(fl.endFrame);
+      pbLoopCount.value = String(fl.repeatCount);
+      pbDeleteBtn.hidden = false;
+    }
+
+    syncPlaybackDialogVisibility();
+    playbackDialog.showModal();
+  }
+
+  function refreshExportDialog(): void {
+    const song = getSong();
+    const bases = { sq1: FIXED_CHANNEL_BASE.sq1, sq2: FIXED_CHANNEL_BASE.sq2, tri: FIXED_CHANNEL_BASE.tri };
+
+    try {
+      for (const ch of CHANNELS) {
+        const input = exportDialog.querySelector<HTMLInputElement>(`[data-exp-base="${ch}"]`)!;
+        bases[ch] = parseHexAddress(input.value);
+      }
+
+      const compiled = compileSong(song, { targetBases: bases });
+      for (const ch of CHANNELS) {
+        const ta = exportDialog.querySelector<HTMLTextAreaElement>(`[data-exp-hex="${ch}"]`)!;
+        const lenEl = exportDialog.querySelector<HTMLElement>(`[data-exp-len="${ch}"]`)!;
+        ta.value = compiled.hex[ch];
+        lenEl.textContent = `(${compiled.tracks[ch].length} B)`;
+      }
+
+      const endNote = song.loop
+        ? `Song loops via $D0 (${song.loop.startFrame}f–${song.loop.endFrame}f).`
+        : `No loop set — implicit $FF stop appended at frame ${compiled.totalFrames}.`;
+      expStatusEl.classList.remove('is-error');
+      expStatusEl.textContent = `${endNote}${compiled.warnings.length ? ` Warnings: ${compiled.warnings.map((w) => w.message).join(' ')}` : ''}`;
+    } catch (err) {
+      expStatusEl.classList.add('is-error');
+      expStatusEl.textContent = `Export error: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  // ---- Wire Top Bar & Tool Events ----
+  titleInput.addEventListener('input', () => {
+    store.setTitle(titleInput.value);
+  });
+
+  newBtn.addEventListener('click', () => {
+    const confirmed = window.confirm(
+      'Start a new empty song? This will replace the current song (you can still Undo with Ctrl+Z).',
+    );
+    if (!confirmed) return;
+    transport.stop();
+    selectedNoteIds.clear();
+    store.replaceSong(createEmptySong());
+  });
+
+  saveJsonBtn.addEventListener('click', () => {
+    const song = getSong();
+    const blob = new Blob([serializeSong(song)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = (song.title || 'ff1-song').replace(/[^a-z0-9_-]+/gi, '_').toLowerCase();
+    a.href = url;
+    a.download = `${safeName}.ff1song.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  loadJsonBtn.addEventListener('click', () => {
+    jsonFileInput.value = '';
+    jsonFileInput.click();
+  });
+
+  jsonFileInput.addEventListener('change', () => {
+    const file = jsonFileInput.files?.[0];
+    if (!file) return;
+    void file.text().then((text) => {
+      try {
+        const song = deserializeSong(text);
+        transport.stop();
+        selectedNoteIds.clear();
+        store.replaceSong(song);
+      } catch (err) {
+        statusEl.textContent = `JSON load error: ${err instanceof Error ? err.message : String(err)}`;
+        statusEl.classList.add('is-error');
+      }
+    });
+  });
+
+  openImportHexBtn.addEventListener('click', () => {
+    impStatusEl.hidden = true;
+    importDialog.showModal();
+  });
+
+  for (const ch of CHANNELS) {
+    const baseInp = importDialog.querySelector<HTMLInputElement>(`[data-imp-base="${ch}"]`)!;
+    const hexTa = importDialog.querySelector<HTMLTextAreaElement>(`[data-imp-hex="${ch}"]`)!;
+
+    baseInp.addEventListener('input', () => {
+      const defaultHex = formatHexAddress(FIXED_CHANNEL_BASE[ch]);
+      importBaseUserEdited[ch] = baseInp.value.trim().toUpperCase() !== defaultHex;
+    });
+
+    hexTa.addEventListener('input', () => {
+      if (importBaseUserEdited[ch]) return;
+      try {
+        const bytes = parseHexBytes(hexTa.value);
+        const detected = detectTrailingLoopBaseAddress(bytes);
+        if (detected !== null) {
+          baseInp.value = formatHexAddress(detected);
+        }
+      } catch {
+        // Ignore partial/invalid hex while user is still editing.
+      }
+    });
+  }
+
+  impCancelBtn.addEventListener('click', () => importDialog.close());
+
+  importForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    try {
+      const sq1Hex = importDialog.querySelector<HTMLTextAreaElement>('[data-imp-hex="sq1"]')!.value;
+      const sq2Hex = importDialog.querySelector<HTMLTextAreaElement>('[data-imp-hex="sq2"]')!.value;
+      const triHex = importDialog.querySelector<HTMLTextAreaElement>('[data-imp-hex="tri"]')!.value;
+      const sq1BaseHex = importDialog.querySelector<HTMLInputElement>('[data-imp-base="sq1"]')!.value;
+      const sq2BaseHex = importDialog.querySelector<HTMLInputElement>('[data-imp-base="sq2"]')!.value;
+      const triBaseHex = importDialog.querySelector<HTMLInputElement>('[data-imp-base="tri"]')!.value;
+
+      const loaded = loadHexTracks({
+        sq1Hex,
+        sq2Hex,
+        triHex,
+        sq1BaseHex,
+        sq2BaseHex,
+        triBaseHex,
+      });
+      const imported = decompileTracks(loaded.memory, loaded.pointers, loaded.active, {
+        title: 'Imported Song',
+      });
+      transport.stop();
+      selectedNoteIds.clear();
+      store.replaceSong(imported);
+      importDialog.close();
+    } catch (err) {
+      impStatusEl.hidden = false;
+      impStatusEl.classList.add('is-error');
+      impStatusEl.textContent = `Import error: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  });
+
+  openExportHexBtn.addEventListener('click', () => {
+    refreshExportDialog();
+    exportDialog.showModal();
+  });
+
+  expCloseBtn.addEventListener('click', () => exportDialog.close());
+
+  exportDialog.querySelectorAll<HTMLInputElement>('[data-exp-base]').forEach((inp) => {
+    inp.addEventListener('input', refreshExportDialog);
+  });
+
+  exportDialog.querySelectorAll<HTMLButtonElement>('[data-exp-copy]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = btn.dataset.expCopy as ChannelId;
+      const ta = exportDialog.querySelector<HTMLTextAreaElement>(`[data-exp-hex="${ch}"]`)!;
+      void navigator.clipboard?.writeText(ta.value);
+      const orig = btn.textContent;
+      btn.textContent = 'Copied!';
+      window.setTimeout(() => {
+        btn.textContent = orig;
+      }, 900);
+    });
+  });
+
+  undoBtn.addEventListener('click', () => store.undo());
+  redoBtn.addEventListener('click', () => store.redo());
+
+  barFromSelBtn.addEventListener('click', () => {
+    const notes = getSong().tracks[activeChannel].notes.filter((n) => selectedNoteIds.has(n.id));
+    store.setBarFramesFromSelection(notes);
+  });
+
+  barFramesInput.addEventListener('change', () => {
+    const val = Number.parseInt(barFramesInput.value, 10);
+    if (Number.isFinite(val)) store.setBarFrames(val);
+  });
+
+  barOffsetInput.addEventListener('change', () => {
+    const val = Number.parseInt(barOffsetInput.value, 10);
+    if (Number.isFinite(val)) store.setBarOffsetFrames(val);
+  });
+
+  zoomSlider.addEventListener('input', () => {
+    pxPerFrame = Number(zoomSlider.value);
+    redrawAll();
+  });
+
+  for (const btn of zoomStepBtns) {
+    btn.addEventListener('click', () => {
+      const delta = Number(btn.dataset.zoomStep) * 1.0;
+      pxPerFrame = Math.max(1.5, Math.min(14, pxPerFrame + delta));
+      zoomSlider.value = String(pxPerFrame);
+      redrawAll();
+    });
+  }
+
+  for (const btn of toolBtns) {
+    btn.addEventListener('click', () => setActiveTool(btn.dataset.tool as EditorTool));
+  }
+
+  for (const btn of lenStepBtns) {
+    btn.addEventListener('click', () => {
+      const dir = Number(btn.dataset.lenStep) > 0 ? 1 : -1;
+      selectedDuration = stepDuration(getActiveTempo(), selectedDuration, dir);
+      rebuildLengthButtons();
+    });
+  }
+
+  // Channel sidebar controls
+  container.querySelectorAll<HTMLButtonElement>('[data-active-channel]').forEach((btn) => {
+    btn.addEventListener('click', () => setActiveChannel(btn.dataset.activeChannel as ChannelId));
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-ch-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [ch, mode] = btn.dataset.chMode!.split(':') as [ChannelId, ChannelMode];
+      store.setChannelMode(ch, mode);
+    });
+  });
+
+  // Compact Transport
+  togglePlayBtn.addEventListener('click', () => {
+    auditioner.stop();
+    if (transport.getState().status === 'playing') {
+      transport.pause();
+    } else {
+      if (!transport.getState().loaded) syncTransportFromStore();
+      void transport.play();
+    }
+  });
+
+  stopPlayBtn.addEventListener('click', () => {
+    auditioner.stop();
+    transport.stop();
+  });
+
+  speedSelect.addEventListener('change', () => {
+    transport.setSpeed(Number(speedSelect.value));
+  });
+
+  // Collapsible 2nd toolbar row toggled via bottom-center V chevron handle
+  toggleEventsRowBtn.addEventListener('click', () => {
+    const nextExpanded = Boolean(eventsToolbarRow.hidden);
+    eventsToolbarRow.hidden = !nextExpanded;
+    toggleEventsRowBtn.setAttribute('aria-expanded', String(nextExpanded));
+    toggleEventsRowBtn.classList.toggle('is-expanded', nextExpanded);
+    toggleEventsRowBtn.title = nextExpanded
+      ? 'Hide event insert buttons'
+      : 'Show event insert buttons';
+  });
+
+  for (const btn of insertEventBtns) {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.insertEvent;
+      if (kind === 'tempo') {
+        openPlaybackInsertDialog(playheadFrame, 'tempo');
+      } else if (kind === 'loop') {
+        openPlaybackInsertDialog(playheadFrame, 'loop');
+      } else if (kind === 'sq1-env') {
+        envelopeDialog.open({ channel: 'sq1', frame: playheadFrame });
+      } else if (kind === 'sq2-env') {
+        envelopeDialog.open({ channel: 'sq2', frame: playheadFrame });
+      }
+    });
+  }
+
+  // Horizontal scrollbar sync
+  hscrollContainer.addEventListener('scroll', () => {
+    if (syncingHScroll) return;
+    scrollX = hscrollContainer.scrollLeft;
+    redrawAll();
+  });
+
+  // ---- Playback Event Dialog wiring ----
+  pbActionSelect.addEventListener('change', syncPlaybackDialogVisibility);
+  pbCancelBtn.addEventListener('click', () => playbackDialog.close());
+
+  pbDeleteBtn.addEventListener('click', () => {
+    if (pbEditTarget.mode === 'edit-tempo' && pbEditTarget.originalFrame > 0) {
+      store.removeTempoEvent(pbEditTarget.originalFrame);
+    } else if (pbEditTarget.mode === 'edit-infinite-loop') {
+      store.setLoop(null);
+    } else if (pbEditTarget.mode === 'edit-finite-loop') {
+      store.removeFiniteLoop(pbEditTarget.loopId);
+    }
+    playbackDialog.close();
+  });
+
+  playbackForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    pbErrorEl.hidden = true;
+
+    if (pbActionSelect.value === 'tempo') {
+      const frame = Math.max(0, Number.parseInt(pbFrameInput.value, 10) || 0);
+      const tempoIdx = Number.parseInt(pbTempoValue.value, 10) || 0;
+      if (
+        pbEditTarget.mode === 'edit-tempo' &&
+        pbEditTarget.originalFrame > 0 &&
+        pbEditTarget.originalFrame !== frame
+      ) {
+        store.removeTempoEvent(pbEditTarget.originalFrame);
+      }
+      store.setTempoEvent(frame, tempoIdx);
+      playbackDialog.close();
+      return;
+    }
+
+    // Loop (infinite $D0 when count === 0, finite $D1-$D7 when count in 1..7)
+    const startFrame = Math.max(0, Number.parseInt(pbLoopStart.value, 10) || 0);
+    const endFrame = Math.max(startFrame + 1, Number.parseInt(pbLoopEnd.value, 10) || startFrame + getSong().barFrames);
+    const repeatCount = Math.max(0, Math.min(7, Number.parseInt(pbLoopCount.value, 10) || 0));
+
+    let err: string | null = null;
+
+    if (repeatCount === 0) {
+      // Converting from an edited finite loop into the infinite loop? Remove old finite loop first.
+      if (pbEditTarget.mode === 'edit-finite-loop') {
+        store.removeFiniteLoop(pbEditTarget.loopId);
+      }
+      err = store.setLoop({ startFrame, endFrame });
+    } else {
+      // Converting from infinite loop into finite loop? Clear infinite loop first.
+      if (pbEditTarget.mode === 'edit-infinite-loop') {
+        store.setLoop(null);
+      }
+      err = store.upsertFiniteLoop({
+        id: pbEditTarget.mode === 'edit-finite-loop' ? pbEditTarget.loopId : undefined,
+        startFrame,
+        endFrame,
+        repeatCount,
+      });
+    }
+
+    if (err) {
+      pbErrorEl.textContent = err;
+      pbErrorEl.hidden = false;
+      return;
+    }
+    playbackDialog.close();
+  });
+
+  // ---- Events Canvas (Playhead Ruler + 3 Song Event lanes) ----
+  eventsCanvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const rect = eventsCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (y < RULER_HEIGHT) {
+      drag = { kind: 'scrub-playhead' };
+      const targetTimelineFrame = Math.max(0, Math.round(xToFrame(x, scrollX, pxPerFrame)));
+      transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
+      return;
+    }
+
+    const rowIdx = Math.floor((y - RULER_HEIGHT) / EVENT_ROW_HEIGHT);
+    const lane: 'playback' | SquareChannelId =
+      rowIdx === 0 ? 'playback' : rowIdx === 1 ? 'sq1' : 'sq2';
+
+    // Check chips top-down (last drawn = highest visual priority, e.g. Tempo chip over Loop bar)
+    let hit: EventChipHit | null = null;
+    for (let i = eventHits.length - 1; i >= 0; i--) {
+      const h = eventHits[i];
+      if (h.lane === lane && x >= h.x && x <= h.x + h.width) {
+        hit = h;
+        break;
+      }
+    }
+
+    const snappedFrame = hit ? hit.frame : snapFrameForInsert(xToFrame(x, scrollX, pxPerFrame), e.altKey);
+
+    if (lane === 'playback') {
+      if (hit) {
+        openPlaybackEditDialog(hit);
+      } else {
+        openPlaybackInsertDialog(snappedFrame, 'tempo');
+      }
+    } else {
+      envelopeDialog.open({
+        channel: lane,
+        frame: snappedFrame,
+        existing:
+          hit && (hit.kind === 'pattern' || hit.kind === 'speed')
+            ? { frame: hit.frame, kind: hit.kind, value: hit.value }
+            : null,
+      });
+    }
+  });
+
+  // ---- Sideways Piano Keyboard Canvas ----
+  keyboardCanvas.addEventListener('mousemove', (e) => {
+    const rect = keyboardCanvas.getBoundingClientRect();
+    const pitch = rowYToPitch(e.clientY - rect.top + scrollY);
+    if (pitch !== hoveredKeyPitch) {
+      hoveredKeyPitch = pitch;
+      cursorReadout.textContent = `${formatPitchName(pitch)} (${activeChannel.toUpperCase()})`;
+      redrawAll();
+    }
+  });
+
+  keyboardCanvas.addEventListener('mouseleave', () => {
+    hoveredKeyPitch = null;
+    redrawAll();
+  });
+
+  keyboardCanvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const rect = keyboardCanvas.getBoundingClientRect();
+    const pitch = rowYToPitch(e.clientY - rect.top + scrollY);
+    if (isPitchInRange(activeChannel, pitch)) {
+      void auditioner.play(activeChannel, pitch, 260);
+    }
+  });
+
+  // ---- Piano Roll Canvas Interactions ----
+  rollCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  rollCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      // Zoom horizontally anchored around mouse cursor
+      const rect = rollCanvas.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const frameUnderMouse = xToFrame(mouseX, scrollX, pxPerFrame);
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      pxPerFrame = Math.max(1.5, Math.min(14, pxPerFrame * factor));
+      zoomSlider.value = String(pxPerFrame);
+      scrollX = Math.max(0, frameUnderMouse * pxPerFrame - mouseX);
+    } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      scrollX += delta;
+    } else {
+      scrollY += e.deltaY;
+    }
+    redrawAll();
+  }, { passive: false });
+
+  rollCanvas.addEventListener('mousedown', (e) => {
+    const rect = rollCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const rawFrame = xToFrame(x, scrollX, pxPerFrame);
+    const pitch = rowYToPitch(y + scrollY);
+
+    // Middle-click drag pans both axes
+    if (e.button === 1) {
+      e.preventDefault();
+      drag = {
+        kind: 'pan',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+      };
+      return;
+    }
+
+    // Right-click deletes active-channel note immediately
+    if (e.button === 2) {
+      const hit = hitTestActiveNote(x, y);
+      if (hit) {
+        selectedNoteIds.delete(hit.note.id);
+        store.deleteNotes(activeChannel, new Set([hit.note.id]));
+      }
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // Shift + Drag anywhere starts a box selection marquee
+    if (e.shiftKey && activeTool === 'insert') {
+      drag = { kind: 'marquee', startFrame: rawFrame, startPitch: pitch };
+      marquee = { startFrame: rawFrame, endFrame: rawFrame, minPitch: pitch, maxPitch: pitch };
+      redrawAll();
+      return;
+    }
+
+    const hit = hitTestActiveNote(x, y);
+
+    if (activeTool === 'erase') {
+      drag = { kind: 'erase-drag' };
+      if (hit) {
+        selectedNoteIds.delete(hit.note.id);
+        hoveredEraseNoteId = null;
+        store.deleteNotes(activeChannel, new Set([hit.note.id]));
+      }
+      return;
+    }
+
+    if (activeTool === 'select') {
+      if (hit) {
+        if (e.shiftKey) {
+          if (selectedNoteIds.has(hit.note.id)) selectedNoteIds.delete(hit.note.id);
+          else selectedNoteIds.add(hit.note.id);
+        } else if (!selectedNoteIds.has(hit.note.id)) {
+          selectedNoteIds = new Set([hit.note.id]);
+        }
+        barFromSelBtn.disabled = selectedNoteIds.size === 0;
+        if (hit.onRightEdge && selectedNoteIds.size === 1) {
+          drag = { kind: 'resize-note', noteId: hit.note.id, startFrame: hit.note.startFrame };
+        } else {
+          drag = {
+            kind: 'move-notes',
+            anchorFrame: snapFrameForInsert(rawFrame, e.altKey),
+            anchorPitch: pitch,
+            appliedDf: 0,
+            appliedDp: 0,
+          };
+        }
+        redrawAll();
+      } else {
+        if (!e.shiftKey) selectedNoteIds.clear();
+        barFromSelBtn.disabled = selectedNoteIds.size === 0;
+        drag = { kind: 'marquee', startFrame: rawFrame, startPitch: pitch };
+        marquee = { startFrame: rawFrame, endFrame: rawFrame, minPitch: pitch, maxPitch: pitch };
+        redrawAll();
+      }
+      return;
+    }
+
+    // Insert tool
+    if (hit) {
+      selectedNoteIds = new Set([hit.note.id]);
+      barFromSelBtn.disabled = false;
+      if (hit.onRightEdge) {
+        drag = { kind: 'resize-note', noteId: hit.note.id, startFrame: hit.note.startFrame };
+      } else {
+        drag = {
+          kind: 'move-notes',
+          anchorFrame: snapFrameForInsert(rawFrame, e.altKey),
+          anchorPitch: pitch,
+          appliedDf: 0,
+          appliedDp: 0,
+        };
+      }
+      redrawAll();
+      return;
+    }
+
+    // Insert new note on active channel (if enabled & pitch in range)
+    const song = getSong();
+    if (song.channelModes[activeChannel] !== 'enabled' || !isPitchInRange(activeChannel, pitch)) {
+      return;
+    }
+
+    const startFrame = snapFrameForInsert(rawFrame, e.altKey);
+    const noteId = store.insertNote(activeChannel, startFrame, selectedDuration, pitch);
+    selectedNoteIds = new Set([noteId]);
+    barFromSelBtn.disabled = false;
+    hoverInsert = null;
+    drag = { kind: 'insert-drag', noteId, startFrame, pitch };
+
+    if (transport.getState().status !== 'playing') {
+      void auditioner.play(activeChannel, pitch, 180);
+    }
+  });
+
+  function onWindowMouseMove(e: MouseEvent): void {
+    const rect = rollCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const rawFrame = xToFrame(x, scrollX, pxPerFrame);
+    const pitch = rowYToPitch(y + scrollY);
+
+    if (drag.kind === 'scrub-playhead') {
+      const evRect = eventsCanvas.getBoundingClientRect();
+      const targetTimelineFrame = Math.max(
+        0,
+        Math.round(xToFrame(e.clientX - evRect.left, scrollX, pxPerFrame)),
+      );
+      transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
+      return;
+    }
+
+    if (drag.kind === 'pan') {
+      scrollX = drag.origScrollX - (e.clientX - drag.startClientX);
+      scrollY = drag.origScrollY - (e.clientY - drag.startClientY);
+      redrawAll();
+      return;
+    }
+
+    if (drag.kind === 'insert-drag' || drag.kind === 'resize-note') {
+      const song = getSong();
+      const tempo = getTempoAtFrame(song.tempoEvents, drag.startFrame);
+      const rawDur = Math.max(1, rawFrame - drag.startFrame);
+      const snappedDur = snapToValidDuration(rawDur, tempo);
+      selectedDuration = snappedDur;
+      store.resizeNote(activeChannel, drag.noteId, snappedDur);
+      rebuildLengthButtons();
+      return;
+    }
+
+    if (drag.kind === 'move-notes') {
+      const snappedFrame = snapFrameForInsert(rawFrame, e.altKey);
+      const totalDf = snappedFrame - drag.anchorFrame;
+      const totalDp = pitch - drag.anchorPitch;
+      const stepDf = totalDf - drag.appliedDf;
+      const stepDp = totalDp - drag.appliedDp;
+      if (stepDf !== 0 || stepDp !== 0) {
+        store.moveNotes(activeChannel, selectedNoteIds, stepDf, stepDp);
+        drag = {
+          ...drag,
+          appliedDf: drag.appliedDf + stepDf,
+          appliedDp: drag.appliedDp + stepDp,
+        };
+        if (stepDp !== 0 && transport.getState().status !== 'playing' && isPitchInRange(activeChannel, pitch)) {
+          void auditioner.play(activeChannel, pitch, 140);
+        }
+      }
+      return;
+    }
+
+    if (drag.kind === 'marquee') {
+      marquee = {
+        startFrame: drag.startFrame,
+        endFrame: rawFrame,
+        minPitch: Math.min(drag.startPitch, pitch),
+        maxPitch: Math.max(drag.startPitch, pitch),
+      };
+      redrawAll();
+      return;
+    }
+
+    if (drag.kind === 'erase-drag') {
+      const hit = hitTestActiveNote(x, y);
+      if (hit) {
+        selectedNoteIds.delete(hit.note.id);
+        hoveredEraseNoteId = null;
+        store.deleteNotes(activeChannel, new Set([hit.note.id]));
+      }
+      return;
+    }
+
+    // Idle hover over piano roll -> show valid-insert preview, erase target outline, & cursor readout
+    const insideRoll = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+    if (!insideRoll) {
+      if (hoverInsert !== null || hoveredEraseNoteId !== null) {
+        hoverInsert = null;
+        hoveredEraseNoteId = null;
+        redrawAll();
+      }
+      if (activeTool === 'select') {
+        cursorReadout.textContent = '';
+      }
+      return;
+    }
+
+    const snappedFrame = snapFrameForInsert(rawFrame, e.altKey);
+    const inRange = isPitchInRange(activeChannel, pitch);
+
+    if (activeTool === 'insert' && getSong().channelModes[activeChannel] === 'enabled' && inRange) {
+      cursorReadout.textContent = `${formatPitchName(pitch)} | Frame ${snappedFrame} (${(snappedFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
+      hoveredEraseNoteId = null;
+      const hit = hitTestActiveNote(x, y);
+      if (hit) {
+        rollCanvas.style.cursor = hit.onRightEdge ? 'ew-resize' : 'grab';
+        hoverInsert = null;
+      } else {
+        // Use the custom insert SVG cursor defined via CSS for data-tool="insert"
+        rollCanvas.style.cursor = '';
+        const song = getSong();
+        const valid = isValidInsertFrame(song.tracks[activeChannel].notes, snappedFrame, song.tempoEvents);
+        hoverInsert = {
+          frame: snappedFrame,
+          durationFrames: selectedDuration,
+          pitch,
+          valid,
+        };
+      }
+      redrawAll();
+    } else if (activeTool === 'erase') {
+      cursorReadout.textContent = `${formatPitchName(pitch)} | Frame ${snappedFrame} (${(snappedFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
+      rollCanvas.style.cursor = '';
+      hoverInsert = null;
+      const hit = hitTestActiveNote(x, y);
+      const nextEraseId = hit ? hit.note.id : null;
+      if (nextEraseId !== hoveredEraseNoteId) {
+        hoveredEraseNoteId = nextEraseId;
+        redrawAll();
+      }
+    } else if (activeTool === 'select') {
+      // Select tool: show start frame, note name, and length of the note being hovered over
+      const hit = hitTestActiveNote(x, y);
+      if (hit) {
+        const n = hit.note;
+        cursorReadout.textContent = `${formatPitchName(n.pitch)} | Start ${n.startFrame}f (${(n.startFrame / NTSC_FRAME_RATE).toFixed(2)}s) | Len ${n.durationFrames}f`;
+        rollCanvas.style.cursor = hit.onRightEdge ? 'ew-resize' : '';
+      } else {
+        cursorReadout.textContent = '';
+        rollCanvas.style.cursor = '';
+      }
+      if (hoverInsert !== null || hoveredEraseNoteId !== null) {
+        hoverInsert = null;
+        hoveredEraseNoteId = null;
+        redrawAll();
+      }
+    } else {
+      cursorReadout.textContent = `${formatPitchName(pitch)} | Frame ${snappedFrame} (${(snappedFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
+      rollCanvas.style.cursor = '';
+      if (hoverInsert !== null || hoveredEraseNoteId !== null) {
+        hoverInsert = null;
+        hoveredEraseNoteId = null;
+        redrawAll();
+      }
+    }
+  }
+
+  function onWindowMouseUp(): void {
+    if (drag.kind === 'marquee' && marquee) {
+      const fMin = Math.min(marquee.startFrame, marquee.endFrame);
+      const fMax = Math.max(marquee.startFrame, marquee.endFrame);
+      const song = getSong();
+      if (song.channelModes[activeChannel] === 'enabled') {
+        for (const n of song.tracks[activeChannel].notes) {
+          const nEnd = n.startFrame + n.durationFrames;
+          if (
+            nEnd > fMin &&
+            n.startFrame < fMax &&
+            n.pitch >= marquee.minPitch &&
+            n.pitch <= marquee.maxPitch
+          ) {
+            selectedNoteIds.add(n.id);
+          }
+        }
+      }
+      barFromSelBtn.disabled = selectedNoteIds.size === 0;
+      marquee = null;
+      redrawAll();
+    }
+    drag = { kind: 'none' };
+  }
+
+  function onKeyDown(e: KeyboardEvent): void {
+    // Ignore shortcuts when typing inside inputs/textareas/selects or while dialogs are open.
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      playbackDialog.open ||
+      envelopeDialog.isOpen() ||
+      importDialog.open ||
+      exportDialog.open ||
+      container.hidden
+    ) {
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) store.redo();
+      else store.undo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      store.redo();
+      return;
+    }
+
+    if (e.key === ' ') {
+      e.preventDefault();
+      togglePlayBtn.click();
+      return;
+    }
+    if (e.key === '1') setActiveTool('insert');
+    else if (e.key === '2') setActiveTool('select');
+    else if (e.key === '3') setActiveTool('erase');
+    else if (e.key === '-' || e.key === '[') {
+      selectedDuration = stepDuration(getActiveTempo(), selectedDuration, -1);
+      rebuildLengthButtons();
+    } else if (e.key === '+' || e.key === '=' || e.key === ']') {
+      selectedDuration = stepDuration(getActiveTempo(), selectedDuration, 1);
+      rebuildLengthButtons();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNoteIds.size > 0) {
+      e.preventDefault();
+      store.deleteNotes(activeChannel, selectedNoteIds);
+      selectedNoteIds.clear();
+      barFromSelBtn.disabled = true;
+    }
+  }
+
+  function onTransportUpdate(state: TransportState): void {
+    const song = getSong();
+    const isPlaying = state.status === 'playing';
+    playheadFrame = toVisualFrame(state.frame, song);
+    togglePlayBtn.classList.toggle('is-playing', isPlaying);
+    togglePlayBtn.title = isPlaying ? 'Pause (Space)' : 'Play (Space)';
+    togglePlayBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
+    playheadReadout.textContent = `${playheadFrame}f (${(playheadFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
+    speedSelect.value = String(state.speed);
+
+    if (state.status === 'playing' && followCheck.checked) {
+      const viewW = rollWrap.clientWidth || 600;
+      const px = frameToX(playheadFrame, scrollX, pxPerFrame);
+      if (px > viewW * 0.85 || px < 0) {
+        scrollX = Math.max(0, playheadFrame * pxPerFrame - viewW * 0.15);
+      }
+    }
+
+    rebuildLengthButtons();
+    redrawAll();
+  }
+
+  const resizeObserver = new ResizeObserver(() => redrawAll());
+  resizeObserver.observe(rollWrap);
+
+  window.addEventListener('mousemove', onWindowMouseMove);
+  window.addEventListener('mouseup', onWindowMouseUp);
+  window.addEventListener('keydown', onKeyDown);
+
+  const unsubStore = store.subscribe(() => {
+    syncTransportFromStore();
+    syncUiFromStore();
+  });
+
+  const unsubTransport = transport.subscribe(onTransportUpdate);
+
+  // Initial sync
+  setActiveTool('insert');
+  syncTransportFromStore();
+  syncUiFromStore();
+
+  return () => {
+    unsubStore();
+    unsubTransport();
+    resizeObserver.disconnect();
+    window.removeEventListener('mousemove', onWindowMouseMove);
+    window.removeEventListener('mouseup', onWindowMouseUp);
+    window.removeEventListener('keydown', onKeyDown);
+    envelopeDialog.dispose();
+    auditioner.stop();
+  };
+}

@@ -1,0 +1,515 @@
+<div class="daw-editor">
+  <!-- Row 1: Project / File Bar -->
+  <div class="daw-bar daw-menubar">
+    <div class="daw-group">
+      <input
+        type="text"
+        class="title-input"
+        placeholder="Song Title"
+        aria-label="Song Title"
+        data-song-title
+      />
+    </div>
+
+    <div class="daw-group">
+      <button type="button" class="btn btn-sm" data-action="new-song">New</button>
+      <button type="button" class="btn btn-sm" data-action="save-json">Save .json</button>
+      <button type="button" class="btn btn-sm" data-action="load-json">Load .json</button>
+      <input type="file" accept=".json,application/json" hidden data-json-file-input />
+      <button type="button" class="btn btn-sm" data-action="open-import-hex">Import Hex</button>
+      <button type="button" class="btn btn-sm btn-primary" data-action="open-export-hex">
+        Export Hex
+      </button>
+    </div>
+  </div>
+
+  <!-- Row 2: Unified Tools + Undo/Redo + Note Length + Compact Transport Pane with collapsible drawer -->
+  <div class="daw-toolbar-pane">
+    <div class="daw-toolbar-row">
+      <div class="daw-group">
+        <span class="toolbar-label">Tool</span>
+        <div class="segmented" role="group" aria-label="Editing Tool">
+          <button
+            type="button"
+            class="seg-btn seg-icon-btn is-active"
+            data-tool="insert"
+            title="Insert / Draw (1)"
+            aria-label="Insert / Draw"
+          ></button>
+          <button
+            type="button"
+            class="seg-btn seg-icon-btn"
+            data-tool="select"
+            title="Select / Move (2)"
+            aria-label="Select / Move"
+          ></button>
+          <button
+            type="button"
+            class="seg-btn seg-icon-btn"
+            data-tool="erase"
+            title="Erase (3)"
+            aria-label="Erase"
+          ></button>
+        </div>
+      </div>
+
+      <div class="daw-group toolbar-divider">
+        <button
+          type="button"
+          class="btn btn-icon"
+          data-action="undo"
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+        ></button>
+        <button
+          type="button"
+          class="btn btn-icon"
+          data-action="redo"
+          title="Redo (Ctrl+Y)"
+          aria-label="Redo"
+        ></button>
+      </div>
+
+      <div class="daw-group note-length-group">
+        <span class="toolbar-label">Length</span>
+        <button type="button" class="btn btn-xs" data-len-step="-1" title="Shorter valid length (-)">
+          &minus;
+        </button>
+        <div class="length-buttons" data-length-buttons></div>
+        <button type="button" class="btn btn-xs" data-len-step="1" title="Longer valid length (+)">
+          +
+        </button>
+      </div>
+
+      <div class="daw-group daw-group-right">
+        <button
+          type="button"
+          class="btn btn-icon btn-transport-icon btn-primary"
+          data-action="toggle-play"
+          title="Play / Pause (Space)"
+          aria-label="Play / Pause"
+        ></button>
+        <button
+          type="button"
+          class="btn btn-icon btn-transport-icon btn-danger"
+          data-action="stop-play"
+          title="Stop"
+          aria-label="Stop"
+        ></button>
+        <span class="mono-pill" data-playhead-readout>0f (0.00s)</span>
+        <label class="inline-field" title="Pitch-preserving playback speed">
+          <span>Speed</span>
+          <select class="select-xs" data-speed-select>
+            <option value="0.25">0.25&times;</option>
+            <option value="0.5">0.50&times;</option>
+            <option value="0.75">0.75&times;</option>
+            <option value="1" selected>1.00&times;</option>
+            <option value="1.5">1.50&times;</option>
+            <option value="2">2.00&times;</option>
+          </select>
+        </label>
+        <label class="inline-check" title="Auto-scroll timeline to follow the playhead">
+          <input type="checkbox" checked data-follow-playhead />
+          <span>Follow</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Collapsible 2nd Row (part of the same toolbar pane) -->
+    <div class="daw-events-drawer" data-events-toolbar-row hidden>
+      <span class="toolbar-label">Insert at Playhead</span>
+      <div class="daw-group">
+        <button type="button" class="btn btn-sm btn-ev-tempo" data-insert-event="tempo">
+          + Tempo Change
+        </button>
+        <button type="button" class="btn btn-sm btn-ev-loop" data-insert-event="loop">
+          + Loop
+        </button>
+        <button type="button" class="btn btn-sm btn-ev-sq1" data-insert-event="sq1-env">
+          + Sq1 Envelope
+        </button>
+        <button type="button" class="btn btn-sm btn-ev-sq2" data-insert-event="sq2-env">
+          + Sq2 Envelope
+        </button>
+      </div>
+
+      <div class="daw-group daw-group-right">
+        <span class="toolbar-label">Bar Lines</span>
+        <label class="inline-field" title="Periodic bar line spacing in frames">
+          <span>Length</span>
+          <input type="number" min="4" max="1024" step="1" value="64" class="input-xs" data-bar-frames />
+        </label>
+        <label class="inline-field" title="Pickup bar offset in frames before Bar 1 begins">
+          <span>Offset</span>
+          <input type="number" min="0" max="1024" step="1" value="0" class="input-xs" data-bar-offset-frames />
+        </label>
+        <button
+          type="button"
+          class="btn btn-sm"
+          data-action="bar-from-selection"
+          title="Set bar-line length from the span of currently selected notes"
+        >
+          Get from Selection
+        </button>
+      </div>
+    </div>
+
+    <!-- Centered V-shaped pull handle at the bottom edge of the pane -->
+    <button
+      type="button"
+      class="toolbar-chevron-handle"
+      data-action="toggle-events-row"
+      aria-expanded="false"
+      title="Show event insert buttons"
+    >
+      <svg viewBox="0 0 28 10" width="28" height="10" aria-hidden="true">
+        <path
+          d="M4 2 L14 8 L24 2"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+    </button>
+  </div>
+
+  <!-- Row 3: Synchronized Song Events + Piano Roll Workspace -->
+  <div class="daw-workspace">
+    <!-- Top Section: Playhead Ruler + Song Events (Playback / Sq1 / Sq2) -->
+    <div class="events-section">
+      <div class="events-sidebar">
+        <div class="events-ruler-label">Song Events</div>
+        <div class="events-row-label" data-event-row-label="playback">Playback</div>
+        <div class="events-row-label label-sq1" data-event-row-label="sq1">Sq1</div>
+        <div class="events-row-label label-sq2" data-event-row-label="sq2">Sq2</div>
+      </div>
+      <div class="events-canvas-wrap" data-events-wrap>
+        <canvas class="daw-canvas" data-events-canvas></canvas>
+      </div>
+    </div>
+
+    <!-- Intentional visual gap between Song Events and Note Data -->
+    <div class="workspace-gap">
+      <span class="section-caption">Note Data</span>
+      <span class="gap-hint">
+        Click Song Events above to add/edit Tempo, Loop, or Envelope markers &bull;
+        Right-click deletes note &bull; Shift+Drag selects &bull; Ctrl+Wheel zooms
+      </span>
+    </div>
+
+    <!-- Bottom Section: Channel Controls + Sideways Piano Keyboard + Shared Piano Roll -->
+    <div class="notes-section">
+      <!-- Far Left: Channel Toggle Buttons (Enable / Dim / Disable + Active Edit Channel) -->
+      <aside class="channel-sidebar">
+        <div class="channel-box is-editing" data-channel-box="sq1">
+          <button type="button" class="channel-select-btn" data-active-channel="sq1">
+            <span class="swatch swatch-sq1"></span>
+            <span class="ch-title">Sq1</span>
+            <span class="ch-sub">25%</span>
+          </button>
+          <div class="mode-toggle" role="group" aria-label="Square 1 visibility">
+            <button type="button" class="mode-btn is-active" data-ch-mode="sq1:enabled">On</button>
+            <button type="button" class="mode-btn" data-ch-mode="sq1:dimmed">Dim</button>
+            <button type="button" class="mode-btn" data-ch-mode="sq1:disabled">Off</button>
+          </div>
+        </div>
+
+        <div class="channel-box" data-channel-box="sq2">
+          <button type="button" class="channel-select-btn" data-active-channel="sq2">
+            <span class="swatch swatch-sq2"></span>
+            <span class="ch-title">Sq2</span>
+            <span class="ch-sub">12.5%</span>
+          </button>
+          <div class="mode-toggle" role="group" aria-label="Square 2 visibility">
+            <button type="button" class="mode-btn is-active" data-ch-mode="sq2:enabled">On</button>
+            <button type="button" class="mode-btn" data-ch-mode="sq2:dimmed">Dim</button>
+            <button type="button" class="mode-btn" data-ch-mode="sq2:disabled">Off</button>
+          </div>
+        </div>
+
+        <div class="channel-box" data-channel-box="tri">
+          <button type="button" class="channel-select-btn" data-active-channel="tri">
+            <span class="swatch swatch-tri"></span>
+            <span class="ch-title">Tri</span>
+            <span class="ch-sub">Bass</span>
+          </button>
+          <div class="mode-toggle" role="group" aria-label="Triangle visibility">
+            <button type="button" class="mode-btn is-active" data-ch-mode="tri:enabled">On</button>
+            <button type="button" class="mode-btn" data-ch-mode="tri:dimmed">Dim</button>
+            <button type="button" class="mode-btn" data-ch-mode="tri:disabled">Off</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Persistent Sideways Piano Keyboard -->
+      <div class="keyboard-wrap" data-keyboard-wrap>
+        <canvas class="daw-canvas" data-keyboard-canvas></canvas>
+      </div>
+
+      <!-- Multi-Track Piano Roll Canvas -->
+      <div class="roll-wrap" data-roll-wrap>
+        <canvas class="daw-canvas" data-roll-canvas></canvas>
+      </div>
+    </div>
+
+    <!-- Horizontal Timeline Scrollbar + Bottom-Right Zoom Control -->
+    <div class="hscroll-bar">
+      <div class="hscroll-spacer"></div>
+      <div class="hscroll-track" data-hscroll-container>
+        <div class="hscroll-content" data-hscroll-content></div>
+      </div>
+      <div class="hscroll-zoom">
+        <label class="inline-field" title="Horizontal zoom (or Ctrl + Mouse Wheel)">
+          <span>Zoom</span>
+          <button type="button" class="btn btn-xs" data-zoom-step="-1">&minus;</button>
+          <input type="range" min="1.5" max="14" step="0.5" value="4.5" class="zoom-slider" data-zoom-slider />
+          <button type="button" class="btn btn-xs" data-zoom-step="1">+</button>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Footer Status Bar -->
+  <div class="daw-statusbar">
+    <span class="status-text" data-editor-status>Ready</span>
+    <span class="status-cursor" data-cursor-readout></span>
+  </div>
+
+  <!-- Modal 1: Playback Event Editor (Tempo Change / Finite or Infinite Loop) -->
+  <dialog class="daw-dialog" data-playback-dialog>
+    <form method="dialog" class="dialog-form" data-playback-form>
+      <h3 data-pb-dialog-title>Insert Playback Event</h3>
+      <div class="dialog-body">
+        <label class="dialog-field" data-pb-frame-wrap>
+          <span>Frame</span>
+          <input type="number" min="0" step="1" class="input-sm" data-pb-frame />
+        </label>
+
+        <label class="dialog-field" data-pb-action-wrap>
+          <span>Action</span>
+          <select class="select-md" data-pb-action>
+            <option value="tempo">Tempo Change ($F9-$FE)</option>
+            <option value="loop">Loop ($D0-$D7)</option>
+          </select>
+        </label>
+
+        <div class="dialog-section" data-pb-tempo-section>
+          <label class="dialog-field">
+            <span>Tempo Table</span>
+            <select class="select-md" data-pb-tempo-value>
+              <option value="0">Tempo 0 ($F9) &mdash; 12..192f</option>
+              <option value="1">Tempo 1 ($FA) &mdash; 7..120f</option>
+              <option value="2">Tempo 2 ($FB) &mdash; 3..144f</option>
+              <option value="3">Tempo 3 ($FC) &mdash; 2..120f</option>
+              <option value="4">Tempo 4 ($FD) &mdash; 3..108f</option>
+              <option value="5">Tempo 5 ($FE) &mdash; 2..96f</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="dialog-section" data-pb-loop-section hidden>
+          <div class="dialog-row">
+            <label class="dialog-field">
+              <span>Start Frame</span>
+              <input type="number" min="0" step="1" class="input-sm" data-pb-loop-start />
+            </label>
+            <label class="dialog-field">
+              <span>End Frame</span>
+              <input type="number" min="1" step="1" class="input-sm" data-pb-loop-end />
+            </label>
+          </div>
+          <label class="dialog-field">
+            <span>Loop Repeat Count</span>
+            <select class="select-md" data-pb-loop-count>
+              <option value="0">Infinite ($D0) &mdash; song loop</option>
+              <option value="1">1&times; repeat ($D1) &mdash; plays 2&times; total</option>
+              <option value="2">2&times; repeat ($D2) &mdash; plays 3&times; total</option>
+              <option value="3">3&times; repeat ($D3) &mdash; plays 4&times; total</option>
+              <option value="4">4&times; repeat ($D4) &mdash; plays 5&times; total</option>
+              <option value="5">5&times; repeat ($D5) &mdash; plays 6&times; total</option>
+              <option value="6">6&times; repeat ($D6) &mdash; plays 7&times; total</option>
+              <option value="7">7&times; repeat ($D7) &mdash; plays 8&times; total</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="status-box is-error" data-pb-error hidden></div>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-sm btn-danger" data-pb-delete hidden>Delete Event</button>
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm" data-pb-cancel>Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal 2: Dedicated Sq1 / Sq2 Envelope Event Editor (Visual + Audio Preview) -->
+  <dialog class="daw-dialog daw-dialog-env" data-envelope-dialog>
+    <form method="dialog" class="dialog-form" data-env-form>
+      <h3 data-env-dialog-title>Insert Sq1 Envelope Event</h3>
+      <div class="dialog-body">
+        <div class="env-top-row">
+          <label class="inline-field">
+            <span>Frame</span>
+            <input type="number" min="0" step="1" class="input-sm" data-env-frame />
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" checked data-env-apply-pattern />
+            <span>Set Pattern</span>
+          </label>
+          <label class="inline-check">
+            <input type="checkbox" checked data-env-apply-speed />
+            <span>Set Speed</span>
+          </label>
+          <button type="button" class="btn btn-sm daw-group-right" data-env-audition>
+            &#9654; Preview Note
+          </button>
+        </div>
+
+        <div class="env-preview-box">
+          <div class="env-preview-caption" data-env-preview-label></div>
+          <canvas width="520" height="96" class="env-preview-canvas" data-env-preview-canvas></canvas>
+        </div>
+
+        <label class="dialog-field">
+          <span>Envelope Speed: <strong data-env-speed-readout>08: 1 step/f</strong></span>
+          <div class="env-speed-row">
+            <span class="muted-note">Slow (Hold)</span>
+            <input
+              type="range"
+              min="0"
+              max="15"
+              step="1"
+              value="7"
+              class="env-speed-slider"
+              data-env-speed-slider
+            />
+            <span class="muted-note">Fast</span>
+          </div>
+        </label>
+
+        <div class="dialog-field">
+          <span>Envelope Pattern ($E0&ndash;$EF) &mdash; click to preview</span>
+          <div class="env-pattern-grid" data-env-pattern-grid></div>
+        </div>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-sm btn-danger" data-env-delete hidden>Delete Event</button>
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm" data-env-cancel>Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal 2: Import Raw FF1 Hex into Piano Roll -->
+  <dialog class="daw-dialog daw-dialog-wide" data-import-hex-dialog>
+    <form method="dialog" class="dialog-form" data-import-hex-form>
+      <h3>Import FF1 Hex into Editor</h3>
+      <p class="panel-desc">
+        Paste hex bytes and the source base address for each channel. Finite loops
+        (<code>$D1-$D7</code>) will be unrolled into editable notes.
+      </p>
+      <div class="dialog-tracks">
+        <div class="dialog-track">
+          <div class="dialog-track-head">
+            <strong>Square 1</strong>
+            <label class="inline-field">
+              <span>Base $</span>
+              <input type="text" value="8000" maxlength="6" class="input-hex-addr" data-imp-base="sq1" />
+            </label>
+          </div>
+          <textarea rows="4" class="hex-textarea" spellcheck="false" data-imp-hex="sq1"></textarea>
+        </div>
+        <div class="dialog-track">
+          <div class="dialog-track-head">
+            <strong>Square 2</strong>
+            <label class="inline-field">
+              <span>Base $</span>
+              <input type="text" value="9000" maxlength="6" class="input-hex-addr" data-imp-base="sq2" />
+            </label>
+          </div>
+          <textarea rows="4" class="hex-textarea" spellcheck="false" data-imp-hex="sq2"></textarea>
+        </div>
+        <div class="dialog-track">
+          <div class="dialog-track-head">
+            <strong>Triangle</strong>
+            <label class="inline-field">
+              <span>Base $</span>
+              <input type="text" value="A000" maxlength="6" class="input-hex-addr" data-imp-base="tri" />
+            </label>
+          </div>
+          <textarea rows="4" class="hex-textarea" spellcheck="false" data-imp-hex="tri"></textarea>
+        </div>
+      </div>
+      <div class="status-box" data-imp-status hidden></div>
+      <div class="dialog-actions">
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm" data-imp-cancel>Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">Import Song</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal 3: Export Compiled FF1 Hex -->
+  <dialog class="daw-dialog daw-dialog-wide" data-export-hex-dialog>
+    <div class="dialog-form">
+      <h3>Export Compiled FF1 Hex</h3>
+      <p class="panel-desc">
+        Choose the target base address for each channel to rebase <code>$D0</code> loop pointers
+        (songs without a loop automatically end with <code>$FF</code>).
+      </p>
+      <div class="dialog-tracks">
+        <div class="dialog-track">
+          <div class="dialog-track-head">
+            <strong>Square 1 <span class="byte-count" data-exp-len="sq1"></span></strong>
+            <div class="daw-group">
+              <label class="inline-field">
+                <span>Target $</span>
+                <input type="text" value="8000" maxlength="6" class="input-hex-addr" data-exp-base="sq1" />
+              </label>
+              <button type="button" class="btn btn-xs" data-exp-copy="sq1">Copy</button>
+            </div>
+          </div>
+          <textarea rows="4" class="hex-textarea" readonly spellcheck="false" data-exp-hex="sq1"></textarea>
+        </div>
+        <div class="dialog-track">
+          <div class="dialog-track-head">
+            <strong>Square 2 <span class="byte-count" data-exp-len="sq2"></span></strong>
+            <div class="daw-group">
+              <label class="inline-field">
+                <span>Target $</span>
+                <input type="text" value="9000" maxlength="6" class="input-hex-addr" data-exp-base="sq2" />
+              </label>
+              <button type="button" class="btn btn-xs" data-exp-copy="sq2">Copy</button>
+            </div>
+          </div>
+          <textarea rows="4" class="hex-textarea" readonly spellcheck="false" data-exp-hex="sq2"></textarea>
+        </div>
+        <div class="dialog-track">
+          <div class="dialog-track-head">
+            <strong>Triangle <span class="byte-count" data-exp-len="tri"></span></strong>
+            <div class="daw-group">
+              <label class="inline-field">
+                <span>Target $</span>
+                <input type="text" value="A000" maxlength="6" class="input-hex-addr" data-exp-base="tri" />
+              </label>
+              <button type="button" class="btn btn-xs" data-exp-copy="tri">Copy</button>
+            </div>
+          </div>
+          <textarea rows="4" class="hex-textarea" readonly spellcheck="false" data-exp-hex="tri"></textarea>
+        </div>
+      </div>
+      <div class="status-box" data-exp-status></div>
+      <div class="dialog-actions">
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm btn-primary" data-exp-close>Close</button>
+      </div>
+    </div>
+  </dialog>
+</div>

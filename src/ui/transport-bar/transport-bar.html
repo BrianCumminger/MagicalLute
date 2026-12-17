@@ -1,0 +1,76 @@
+<section class="panel transport-panel">
+  <div class="transport-top">
+    <div class="button-row compact">
+      <button type="button" class="btn btn-primary" data-action="play">Play</button>
+      <button type="button" class="btn" data-action="pause">Pause</button>
+      <button type="button" class="btn btn-danger" data-action="stop">Stop</button>
+    </div>
+
+    <div class="transport-readout">
+      <span class="badge" data-status-badge>Idle</span>
+      <span class="mono-stat">
+        Frame: <strong data-frame-readout>0</strong> (<span data-time-readout>0.00s</span>)
+      </span>
+    </div>
+  </div>
+
+  <div class="transport-grid">
+    <div class="control-group">
+      <h3>Playback Speed (Pitch-Preserving Slowdown)</h3>
+      <div class="speed-presets">
+        <button type="button" class="btn btn-sm" data-speed-preset="0.25">0.25&times;</button>
+        <button type="button" class="btn btn-sm" data-speed-preset="0.5">0.5&times;</button>
+        <button type="button" class="btn btn-sm" data-speed-preset="0.75">0.75&times;</button>
+        <button type="button" class="btn btn-sm is-selected" data-speed-preset="1">1&times;</button>
+        <button type="button" class="btn btn-sm" data-speed-preset="1.5">1.5&times;</button>
+        <button type="button" class="btn btn-sm" data-speed-preset="2">2&times;</button>
+      </div>
+      <label class="slider-row">
+        <span>
+          Speed: <strong data-speed-label>1.00&times;</strong>
+          <span class="muted-note" data-hz-label>(60.10 Hz engine / 1.79 MHz APU)</span>
+        </span>
+        <input
+          type="range"
+          min="0.25"
+          max="2.0"
+          step="0.05"
+          value="1.0"
+          data-speed-slider
+        />
+      </label>
+    </div>
+
+    <div class="control-group">
+      <h3>Seek Position</h3>
+      <div class="seek-row">
+        <input type="number" min="0" step="1" value="0" class="input-sm" data-seek-input />
+        <button type="button" class="btn btn-sm" data-action="seek">Seek Frame</button>
+        <button type="button" class="btn btn-sm" data-seek-delta="-60">-1s</button>
+        <button type="button" class="btn btn-sm" data-seek-delta="60">+1s</button>
+      </div>
+      <p class="helper-text">
+        Seeking fast-forwards the pure JS engine deterministically without generating audio.
+      </p>
+    </div>
+
+    <div class="control-group">
+      <h3>Output Bandpass Filter</h3>
+      <label class="toggle-row">
+        <input type="checkbox" data-filter-enabled checked />
+        <span>Enable bandpass (90 Hz HP + LP)</span>
+      </label>
+      <label class="slider-row">
+        <span>Low-pass cutoff: <strong data-lp-label>6000 Hz</strong></span>
+        <input
+          type="range"
+          min="1500"
+          max="16000"
+          step="100"
+          value="6000"
+          data-lp-slider
+        />
+      </label>
+    </div>
+  </div>
+</section>

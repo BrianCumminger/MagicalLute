@@ -1,0 +1,65 @@
+<section class="panel">
+  <h2>2A03 APU Test Bench</h2>
+  <p class="panel-desc">
+    Plays a 1-second test tone on each FF1 channel using real 2A03 register writes
+    (<code>$4000&ndash;$400B</code>, <code>$4015</code>).
+  </p>
+
+  <div class="button-row">
+    <button type="button" class="btn btn-primary" data-action="play-seq">
+      Play 3-Channel Test (1s each)
+    </button>
+    <button type="button" class="btn" data-action="play-chord">
+      Play All 3 Together (1s)
+    </button>
+    <button type="button" class="btn btn-danger" data-action="stop">
+      Stop
+    </button>
+  </div>
+
+  <div class="controls-grid">
+    <div class="control-group">
+      <h3>Channel Mutes</h3>
+      <div class="channel-list">
+        <label class="channel-item" data-channel-card="sq1">
+          <input type="checkbox" data-mute="sq1" />
+          <span class="channel-name">Square 1 (25% duty)</span>
+          <span class="channel-note">C4 (~261.4 Hz)</span>
+        </label>
+        <label class="channel-item" data-channel-card="sq2">
+          <input type="checkbox" data-mute="sq2" />
+          <span class="channel-name">Square 2 (12.5% duty)</span>
+          <span class="channel-note">E4 (~329.0 Hz)</span>
+        </label>
+        <label class="channel-item" data-channel-card="tri">
+          <input type="checkbox" data-mute="tri" />
+          <span class="channel-name">Triangle (32-step)</span>
+          <span class="channel-note">G3 (~195.6 Hz)</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <h3>Output Bandpass Filter</h3>
+      <label class="toggle-row">
+        <input type="checkbox" data-filter-enabled checked />
+        <span>Enable bandpass (90 Hz HP + LP)</span>
+      </label>
+      <label class="slider-row">
+        <span>Low-pass cutoff: <strong data-lp-value>6000 Hz</strong></span>
+        <input
+          type="range"
+          min="1500"
+          max="16000"
+          step="100"
+          value="6000"
+          data-lp-slider
+        />
+      </label>
+    </div>
+  </div>
+
+  <div class="status-box" data-status>
+    Idle &mdash; click "Play 3-Channel Test (1s each)" to start the AudioWorklet.
+  </div>
+</section>
