@@ -1427,6 +1427,43 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       return;
     }
 
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const song = getSong();
+      let nextFrame: number;
+
+      if (e.ctrlKey || e.metaKey) {
+        const bar = Math.max(1, song.barFrames);
+        const off = Math.max(0, song.barOffsetFrames);
+        if (e.key === 'ArrowRight') {
+          nextFrame =
+            playheadFrame < off
+              ? off
+              : off + (Math.floor((playheadFrame - off) / bar) + 1) * bar;
+        } else if (playheadFrame <= off) {
+          nextFrame = 0;
+        } else {
+          nextFrame = off + (Math.ceil((playheadFrame - off) / bar) - 1) * bar;
+        }
+      } else {
+        nextFrame = Math.max(0, playheadFrame + (e.key === 'ArrowRight' ? 1 : -1));
+      }
+
+      // Keep playhead in view if stepping moves it past the viewport edges
+      const viewW = rollWrap.clientWidth || 600;
+      const nextPx = frameToX(nextFrame, scrollX, pxPerFrame);
+      if (nextPx < 20) {
+        scrollX = Math.max(0, nextFrame * pxPerFrame - 20);
+      } else if (nextPx > viewW - 20) {
+        scrollX = Math.max(0, nextFrame * pxPerFrame - (viewW - 20));
+      }
+
+      playAnchorTimelineFrame = nextFrame;
+      playAnchorScrollX = scrollX;
+      transport.seekToFrame(timelineFrameToEngineFrame(nextFrame, song.finiteLoops));
+      return;
+    }
+
     if (e.key === ' ') {
       e.preventDefault();
       togglePlayBtn.click();
