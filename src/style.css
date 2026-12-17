@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   color-scheme: dark;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   line-height: 1.45;
@@ -63,7 +63,6 @@ body {
   background: #1d2029;
   border: 1px solid #2c3140;
   padding: 0.22rem;
-  border-radius: 8px;
 }
 
 .tab-btn {
@@ -72,7 +71,6 @@ body {
   background: transparent;
   color: #aeb6c7;
   padding: 0.4rem 0.85rem;
-  border-radius: 6px;
   font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
@@ -103,7 +101,6 @@ body {
   gap: 0.65rem;
   background: #1b1f29;
   border: 1px solid #2c3140;
-  border-radius: 8px;
   padding: 0.5rem 0.75rem;
 }
 
@@ -122,7 +119,6 @@ body {
   background: #11131a;
   border: 1px solid #353c4f;
   color: #f0f3fa;
-  border-radius: 5px;
   padding: 0.32rem 0.55rem;
   font-size: 0.9rem;
   font-weight: 600;
@@ -145,7 +141,6 @@ body {
   display: inline-flex;
   background: #11131a;
   border: 1px solid #32394c;
-  border-radius: 6px;
   padding: 2px;
   gap: 2px;
 }
@@ -156,7 +151,6 @@ body {
   background: transparent;
   color: #b7c2d6;
   padding: 0.28rem 0.65rem;
-  border-radius: 4px;
   font-size: 0.82rem;
   font-weight: 500;
   cursor: pointer;
@@ -195,7 +189,6 @@ body {
   align-items: center;
   justify-content: center;
   padding: 3px;
-  border-radius: 4px;
   overflow: hidden;
 }
 
@@ -234,7 +227,6 @@ body {
   border: 1px solid #343b4e;
   background: #13161f;
   color: #c7cede;
-  border-radius: 4px;
   padding: 0.22rem 0.45rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.77rem;
@@ -275,7 +267,6 @@ body {
   background: #11131a;
   border: 1px solid #353c4f;
   color: #e6e8ef;
-  border-radius: 5px;
   padding: 0.24rem 0.4rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.82rem;
@@ -299,7 +290,6 @@ body {
   font-size: 0.8rem;
   background: #11131a;
   border: 1px solid #2f3547;
-  border-radius: 5px;
   padding: 0.25rem 0.55rem;
   color: #c7cede;
   min-width: 112px;
@@ -314,7 +304,6 @@ body {
   flex-direction: column;
   background: #161922;
   border: 1px solid #2c3140;
-  border-radius: 8px;
   overflow: hidden;
 }
 
@@ -420,7 +409,6 @@ body {
 .channel-box {
   background: #13161f;
   border: 1px solid #2b3142;
-  border-radius: 6px;
   padding: 0.35rem;
   display: flex;
   flex-direction: column;
@@ -450,7 +438,6 @@ body {
 .swatch {
   width: 10px;
   height: 10px;
-  border-radius: 2px;
   flex-shrink: 0;
 }
 
@@ -491,7 +478,6 @@ body {
   font-size: 0.68rem;
   font-weight: 600;
   padding: 0.2rem 0;
-  border-radius: 4px;
   cursor: pointer;
 }
 
@@ -566,7 +552,6 @@ body {
   gap: 0.5rem;
   background: #161922;
   border: 1px solid #2c3140;
-  border-radius: 6px;
   padding: 0.4rem 0.75rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.78rem;
@@ -582,7 +567,6 @@ body {
   background: #1d2029;
   color: #e6e8ef;
   border: 1px solid #3c4459;
-  border-radius: 10px;
   padding: 0;
   width: min(440px, 92vw);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
@@ -602,7 +586,6 @@ body {
   flex-direction: column;
   background: #1b1f29;
   border: 1px solid #2c3140;
-  border-radius: 8px;
 }
 
 .daw-toolbar-row {
@@ -637,7 +620,6 @@ body {
   width: 100%;
   height: 15px;
   padding: 0 0 2px;
-  border-radius: 0 0 7px 7px;
   cursor: pointer;
   transition: color 0.12s ease, background-color 0.12s ease;
 }
@@ -706,7 +688,6 @@ body {
 .env-preview-box {
   background: #10131b;
   border: 1px solid #2d3345;
-  border-radius: 6px;
   padding: 0.45rem 0.55rem 0.35rem;
   display: flex;
   flex-direction: column;
@@ -723,7 +704,6 @@ body {
   width: 100%;
   height: 96px;
   display: block;
-  border-radius: 4px;
 }
 
 .env-speed-row {
@@ -746,7 +726,6 @@ body {
   appearance: none;
   background: #141721;
   border: 1px solid #2e3547;
-  border-radius: 5px;
   padding: 0.3rem;
   display: flex;
   flex-direction: column;
@@ -772,7 +751,6 @@ body {
   width: 100%;
   height: 24px;
   display: block;
-  border-radius: 3px;
 }
 
 .env-card-label {
@@ -864,7 +842,6 @@ body {
 .panel {
   background: #1d2029;
   border: 1px solid #2c3140;
-  border-radius: 8px;
   padding: 1.2rem 1.35rem;
 }
 
@@ -910,7 +887,6 @@ body {
   border: 1px solid #3c4358;
   background: #282d3b;
   color: #e6e8ef;
-  border-radius: 6px;
   padding: 0.48rem 0.9rem;
   font-size: 0.88rem;
   font-weight: 500;
@@ -934,7 +910,6 @@ body {
 .btn-xs {
   padding: 0.18rem 0.45rem;
   font-size: 0.78rem;
-  border-radius: 4px;
 }
 
 .btn.is-selected {
@@ -972,7 +947,6 @@ body {
 .track-card {
   background: #161922;
   border: 1px solid #262b38;
-  border-radius: 6px;
   padding: 0.85rem;
   display: flex;
   flex-direction: column;
@@ -1027,7 +1001,6 @@ body {
   background: #101218;
   border: 1px solid #353c4f;
   color: #e6e8ef;
-  border-radius: 5px;
   padding: 0.28rem 0.45rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.85rem;
@@ -1048,7 +1021,6 @@ body {
   background: #101218;
   border: 1px solid #303647;
   color: #e6e8ef;
-  border-radius: 5px;
   padding: 0.55rem 0.65rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.82rem;
@@ -1066,7 +1038,6 @@ body {
   color: #93a3c2;
   background: #11131a;
   border: 1px solid #222735;
-  border-radius: 4px;
   padding: 0.32rem 0.5rem;
 }
 
@@ -1083,7 +1054,6 @@ body {
   font-size: 0.78rem;
   font-weight: 600;
   padding: 0.22rem 0.55rem;
-  border-radius: 999px;
   background: #252b3b;
   color: #c7cede;
   border: 1px solid #374058;
@@ -1130,7 +1100,6 @@ body {
 .control-group {
   background: #161922;
   border: 1px solid #262b38;
-  border-radius: 6px;
   padding: 0.85rem 0.95rem;
 }
 
@@ -1178,7 +1147,6 @@ body {
   align-items: center;
   gap: 0.55rem;
   padding: 0.4rem 0.55rem;
-  border-radius: 5px;
   border: 1px solid transparent;
   cursor: pointer;
 }
@@ -1219,7 +1187,6 @@ body {
 .status-box {
   background: #12141b;
   border: 1px solid #262b38;
-  border-radius: 6px;
   padding: 0.6rem 0.85rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.82rem;
@@ -1237,5 +1204,4 @@ code {
   font-size: 0.9em;
   background: #272b36;
   padding: 0.1em 0.35em;
-  border-radius: 4px;
 }
