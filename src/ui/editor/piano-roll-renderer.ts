@@ -212,7 +212,7 @@ export function renderEventsCanvas(
     ctx.lineWidth = 1;
 
     hits.push(
-      drawEventChip(ctx, lx0, playbackY + 4, `Loop ∞ In`, '#5947b8', '#e8e2ff', {
+      drawEventChip(ctx, lx0, playbackY, `Loop ∞ In`, '#5947b8', '#e8e2ff', {
         lane: 'playback',
         kind: 'loop-infinite',
         frame: song.loop.startFrame,
@@ -220,12 +220,21 @@ export function renderEventsCanvas(
       }),
     );
     hits.push(
-      drawEventChip(ctx, lx1 - 66, playbackY + 4, `Loop ∞ Out`, '#5947b8', '#e8e2ff', {
-        lane: 'playback',
-        kind: 'loop-infinite',
-        frame: song.loop.endFrame,
-        value: 0,
-      }),
+      drawEventChip(
+        ctx,
+        lx1,
+        playbackY,
+        `Loop ∞ Out`,
+        '#5947b8',
+        '#e8e2ff',
+        {
+          lane: 'playback',
+          kind: 'loop-infinite',
+          frame: song.loop.endFrame,
+          value: 0,
+        },
+        'right',
+      ),
     );
   }
 
@@ -247,7 +256,7 @@ export function renderEventsCanvas(
 
     const label = `Loop ×${fl.repeatCount + 1}`;
     hits.push(
-      drawEventChip(ctx, fx0 + 2, playbackY + 4, label, '#87336e', '#ffd9f3', {
+      drawEventChip(ctx, fx0, playbackY, label, '#87336e', '#ffd9f3', {
         lane: 'playback',
         kind: 'loop-finite',
         frame: fl.startFrame,
@@ -262,7 +271,7 @@ export function renderEventsCanvas(
     if (x < -100 || x > width + 20) continue;
     const hexCode = (0xf9 + ev.tempoIndex).toString(16).toUpperCase();
     hits.push(
-      drawEventChip(ctx, x + 2, playbackY + 4, `T${ev.tempoIndex} ($${hexCode})`, '#5d5e32ff', '#d4f8ff', {
+      drawEventChip(ctx, x, playbackY, `T${ev.tempoIndex} ($${hexCode})`, '#5d5e32ff', '#d4f8ff', {
         lane: 'playback',
         kind: 'tempo',
         frame: ev.frame,
@@ -283,13 +292,13 @@ export function renderEventsCanvas(
     for (const ev of song.tracks[lane.channel].envelopeEvents) {
       const baseX = frameToX(ev.frame, vp.scrollX, vp.pxPerFrame);
       if (baseX < -120 || baseX > width + 20) continue;
-      const offset = cursorOffsetByFrame.get(ev.frame) ?? 2;
+      const offset = cursorOffsetByFrame.get(ev.frame) ?? 0;
       const label =
         ev.kind === 'pattern'
           ? `Env E${ev.value.toString(16).toUpperCase()}`
           : `Spd ${ev.value.toString(16).toUpperCase().padStart(2, '0')}`;
 
-      const hit = drawEventChip(ctx, baseX + offset, lane.rowY + 4, label, lane.bg, lane.text, {
+      const hit = drawEventChip(ctx, baseX + offset, lane.rowY, label, lane.bg, lane.text, {
         lane: lane.channel,
         kind: ev.kind,
         frame: ev.frame,
@@ -325,29 +334,66 @@ export function renderEventsCanvas(
 
 function drawEventChip(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
+  anchorX: number,
+  rowY: number,
   label: string,
   fill: string,
   textColor: string,
   meta: Omit<EventChipHit, 'x' | 'width'>,
+  align: 'left' | 'right' = 'left',
 ): EventChipHit {
   ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   const textW = ctx.measureText(label).width;
   const chipW = Math.ceil(textW + 10);
-  const chipH = EVENT_ROW_HEIGHT - 8;
+  const bodyH = 16;
+  const tailDrop = 5;
+  const tailW = 7;
+  const r = 2.5;
 
+  const y = rowY + 2.5;
+  const x = align === 'left' ? Math.round(anchorX) + 0.5 : Math.round(anchorX - chipW) + 0.5;
+  const right = x + chipW;
+  const bodyBottom = y + bodyH;
+  const tipY = bodyBottom + tailDrop;
+
+  ctx.save();
   ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.roundRect(x, y, chipW, chipH, 4);
-  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.lineJoin = 'round';
 
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.beginPath();
+  if (align === 'left') {
+    // Sharp bottom-left pointer landing directly on `x` (exact event frame)
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(right - r, y);
+    ctx.quadraticCurveTo(right, y, right, y + r);
+    ctx.lineTo(right, bodyBottom - r);
+    ctx.quadraticCurveTo(right, bodyBottom, right - r, bodyBottom);
+    ctx.lineTo(x + tailW, bodyBottom);
+    ctx.lineTo(x, tipY);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+  } else {
+    // Mirrored sharp bottom-right pointer landing directly on `right` (Loop Out frame)
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(right - r, y);
+    ctx.quadraticCurveTo(right, y, right, y + r);
+    ctx.lineTo(right, tipY);
+    ctx.lineTo(right - tailW, bodyBottom);
+    ctx.lineTo(x + r, bodyBottom);
+    ctx.quadraticCurveTo(x, bodyBottom, x, bodyBottom - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+  }
+  ctx.closePath();
+  ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = textColor;
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, x + 5, y + chipH * 0.54);
+  ctx.fillText(label, x + 5, y + bodyH * 0.54);
+  ctx.restore();
 
   return { ...meta, x, width: chipW };
 }

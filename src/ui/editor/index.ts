@@ -65,6 +65,8 @@ import {
   type SelectionMarquee,
 } from './piano-roll-renderer.ts';
 
+const RETURN_ON_PAUSE_STORAGE_KEY = 'ff1-music-editor:return-on-pause';
+
 type EditorTool = 'insert' | 'select' | 'erase';
 
 export interface EditorMountOptions {
@@ -144,7 +146,25 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const stopPlayBtn = container.querySelector<HTMLButtonElement>('[data-action="stop-play"]')!;
   const playheadReadout = container.querySelector<HTMLElement>('[data-playhead-readout]')!;
   const speedSelect = container.querySelector<HTMLSelectElement>('[data-speed-select]')!;
+  const returnOnPauseCheck = container.querySelector<HTMLInputElement>('[data-return-on-pause]')!;
   const toggleEventsRowBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-events-row"]')!;
+
+  // Restore persisted "Return on Pause" preference
+  try {
+    returnOnPauseCheck.checked = window.localStorage.getItem(RETURN_ON_PAUSE_STORAGE_KEY) === '1';
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+  returnOnPauseCheck.addEventListener('change', () => {
+    try {
+      window.localStorage.setItem(
+        RETURN_ON_PAUSE_STORAGE_KEY,
+        returnOnPauseCheck.checked ? '1' : '0',
+      );
+    } catch {
+      // Ignore storage errors.
+    }
+  });
   const eventsToolbarRow = container.querySelector<HTMLElement>('[data-events-toolbar-row]')!;
   const insertEventBtns = Array.from(
     container.querySelectorAll<HTMLButtonElement>('[data-insert-event]'),
@@ -227,6 +247,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   // Center vertical scroll roughly around C4 (MIDI 60)
   let scrollY = Math.max(0, pitchToRowY(68));
   let playheadFrame = 0;
+  let playAnchorTimelineFrame = 0;
+  let playAnchorScrollX = 0;
   let selectedNoteIds = new Set<string>();
   let hoveredEraseNoteId: string | null = null;
   let hoverInsert: HoverInsertPreview | null = null;
@@ -833,7 +855,22 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     auditioner.stop();
     if (transport.getState().status === 'playing') {
       transport.pause();
+      if (returnOnPauseCheck.checked) {
+        const viewW = rollWrap.clientWidth || 600;
+        const anchorX = frameToX(playAnchorTimelineFrame, playAnchorScrollX, pxPerFrame);
+        if (anchorX >= 0 && anchorX <= viewW) {
+          scrollX = playAnchorScrollX;
+        } else {
+          scrollX = Math.max(0, playAnchorTimelineFrame * pxPerFrame - viewW * 0.15);
+        }
+        transport.seekToFrame(
+          timelineFrameToEngineFrame(playAnchorTimelineFrame, getSong().finiteLoops),
+        );
+        redrawAll();
+      }
     } else {
+      playAnchorTimelineFrame = playheadFrame;
+      playAnchorScrollX = scrollX;
       if (!transport.getState().loaded) syncTransportFromStore();
       void transport.play();
     }
@@ -841,6 +878,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   stopPlayBtn.addEventListener('click', () => {
     auditioner.stop();
+    playAnchorTimelineFrame = 0;
+    playAnchorScrollX = 0;
     transport.stop();
   });
 
@@ -959,6 +998,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (y < RULER_HEIGHT) {
       drag = { kind: 'scrub-playhead' };
       const targetTimelineFrame = Math.max(0, Math.round(xToFrame(x, scrollX, pxPerFrame)));
+      playAnchorTimelineFrame = targetTimelineFrame;
+      playAnchorScrollX = scrollX;
       transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
       return;
     }
@@ -1178,6 +1219,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         0,
         Math.round(xToFrame(e.clientX - evRect.left, scrollX, pxPerFrame)),
       );
+      playAnchorTimelineFrame = targetTimelineFrame;
+      playAnchorScrollX = scrollX;
       transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
       return;
     }
