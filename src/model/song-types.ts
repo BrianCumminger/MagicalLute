@@ -98,16 +98,21 @@ export interface Song {
   };
 }
 
+const SESSION_UID =
+  typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8)
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
 let nextNoteIdCounter = 1;
 
 export function createNoteId(): string {
-  return `n_${nextNoteIdCounter++}`;
+  return `n_${SESSION_UID}_${nextNoteIdCounter++}`;
 }
 
 let nextLoopIdCounter = 1;
 
 export function createLoopId(): string {
-  return `fl_${nextLoopIdCounter++}`;
+  return `fl_${SESSION_UID}_${nextLoopIdCounter++}`;
 }
 
 export function isPitchInRange(channel: ChannelId, pitch: number): boolean {

@@ -3,6 +3,9 @@ export { createDemoSong } from './demo-song.ts';
 export {
   CHANNEL_MODE_GAIN,
   SongStore,
+  computeMovedChannelNotes,
+  computeResizedChannelNotes,
+  mergeMonophonicNotes,
   type SongStoreListener,
   type SongStoreOptions,
   type SongStoreSnapshot,

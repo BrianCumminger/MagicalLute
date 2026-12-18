@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Glyph extracted from Leland (MuseScore SMuFL font, SIL OFL 1.1) -->
+
+<svg
+   viewBox="-12 -380 303 405"
+   aria-hidden="true"
+   version="1.1"
+   id="svg1"
+   sodipodi:docname="tuplet3.svg"
+   inkscape:version="1.4.4 (dcaf3e7, 2026-05-05)"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs1" />
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#000000"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:zoom="1.9111111"
+     inkscape:cx="14.912791"
+     inkscape:cy="162.73256"
+     inkscape:window-width="1920"
+     inkscape:window-height="976"
+     inkscape:window-x="-8"
+     inkscape:window-y="-8"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="svg1" />
+  <text
+     xml:space="preserve"
+     style="font-style:normal;font-variant:normal;font-weight:300;font-stretch:normal;font-size:400.961px;font-family:'Segoe UI';-inkscape-font-specification:'Segoe UI Light';writing-mode:lr-tb;direction:ltr;fill:#ffffff;stroke:#ffffff;stroke-width:33.466;stroke-opacity:1"
+     x="66.558319"
+     y="-19.877127"
+     id="text1"
+     inkscape:label="text1"><tspan
+       sodipodi:role="line"
+       id="tspan1"
+       x="66.558319"
+       y="-19.877127"
+       style="font-style:normal;font-variant:normal;font-weight:300;font-stretch:normal;font-family:'Segoe UI';-inkscape-font-specification:'Segoe UI Light';fill:#ffffff;stroke:#ffffff;stroke-width:33.466">3</tspan></text>
+</svg>

@@ -10,6 +10,9 @@ import {
   CHANNEL_MODE_GAIN,
   NoteAuditioner,
   SongStore,
+  computeMovedChannelNotes,
+  computeResizedChannelNotes,
+  mergeMonophonicNotes,
 } from '../../editor/index.ts';
 import { NTSC_FRAME_RATE } from '../../engine/index.ts';
 import {
@@ -21,6 +24,7 @@ import {
   parseHexBytes,
 } from '../../memory/index.ts';
 import {
+  classifyBarRelativeDuration,
   compileSong,
   createEmptySong,
   decompileTracks,
@@ -47,6 +51,8 @@ import { CHANNELS, type ChannelId } from '../../types/index.ts';
 import { mountTemplate } from '../template.ts';
 import templateHtml from './editor.html?raw';
 import { createEnvelopeDialogController } from './envelope-dialog.ts';
+import { mountNoteValueIcon } from './note-icons.ts';
+import { createPlaybackDialogController } from './playback-dialog.ts';
 import {
   EVENT_ROW_HEIGHT,
   KEY_ROW_HEIGHT,
@@ -67,8 +73,10 @@ import {
 
 const RETURN_ON_PAUSE_STORAGE_KEY = 'ff1-music-editor:return-on-pause';
 const EVENTS_DRAWER_STORAGE_KEY = 'ff1-music-editor:events-drawer-expanded';
+const LENGTH_MODE_STORAGE_KEY = 'ff1-music-editor:length-display-mode';
 
 type EditorTool = 'insert' | 'select' | 'erase';
+type LengthDisplayMode = 'frames' | 'relative';
 
 export interface EditorMountOptions {
   readonly store: SongStore;
@@ -80,9 +88,29 @@ type DragInteraction =
   | { readonly kind: 'none' }
   | { readonly kind: 'scrub-playhead' }
   | { readonly kind: 'pan'; readonly startClientX: number; readonly startClientY: number; readonly origScrollX: number; readonly origScrollY: number }
-  | { readonly kind: 'insert-drag'; readonly noteId: string; readonly startFrame: number; readonly pitch: number }
-  | { readonly kind: 'resize-note'; readonly noteId: string; readonly startFrame: number }
-  | { readonly kind: 'move-notes'; readonly anchorFrame: number; readonly anchorPitch: number; readonly appliedDf: number; readonly appliedDp: number }
+  | {
+      readonly kind: 'insert-drag';
+      readonly noteId: string;
+      readonly startFrame: number;
+      readonly pitch: number;
+      readonly previewDuration: number;
+      readonly startClientX: number;
+      readonly hasDragged: boolean;
+    }
+  | {
+      readonly kind: 'resize-note';
+      readonly noteId: string;
+      readonly startFrame: number;
+      readonly originalDuration: number;
+      readonly previewDuration: number;
+    }
+  | {
+      readonly kind: 'move-notes';
+      readonly anchorFrame: number;
+      readonly anchorPitch: number;
+      readonly deltaFrames: number;
+      readonly deltaPitch: number;
+    }
   | { readonly kind: 'marquee'; readonly startFrame: number; readonly startPitch: number }
   | { readonly kind: 'erase-drag' };
 
@@ -131,6 +159,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const toolBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-tool]'));
   const lengthBtnsContainer = container.querySelector<HTMLElement>('[data-length-buttons]')!;
   const lenStepBtns = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-len-step]'));
+  const lengthModeToggleBtn = container.querySelector<HTMLButtonElement>(
+    '[data-action="toggle-length-mode"]',
+  )!;
 
   // Populate tool selector buttons with SVG icons from src/assets/icons/
   const toolIconMap: Record<EditorTool, string> = {
@@ -197,23 +228,18 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const statusEl = container.querySelector<HTMLElement>('[data-editor-status]')!;
   const cursorReadout = container.querySelector<HTMLElement>('[data-cursor-readout]')!;
 
-  // Playback Event Dialog elements
-  const playbackDialog = container.querySelector<HTMLDialogElement>('[data-playback-dialog]')!;
-  const playbackForm = container.querySelector<HTMLFormElement>('[data-playback-form]')!;
-  const pbDialogTitle = container.querySelector<HTMLElement>('[data-pb-dialog-title]')!;
-  const pbFrameWrap = container.querySelector<HTMLElement>('[data-pb-frame-wrap]')!;
-  const pbFrameInput = container.querySelector<HTMLInputElement>('[data-pb-frame]')!;
-  const pbActionWrap = container.querySelector<HTMLElement>('[data-pb-action-wrap]')!;
-  const pbActionSelect = container.querySelector<HTMLSelectElement>('[data-pb-action]')!;
-  const pbTempoSection = container.querySelector<HTMLElement>('[data-pb-tempo-section]')!;
-  const pbTempoValue = container.querySelector<HTMLSelectElement>('[data-pb-tempo-value]')!;
-  const pbLoopSection = container.querySelector<HTMLElement>('[data-pb-loop-section]')!;
-  const pbLoopStart = container.querySelector<HTMLInputElement>('[data-pb-loop-start]')!;
-  const pbLoopEnd = container.querySelector<HTMLInputElement>('[data-pb-loop-end]')!;
-  const pbLoopCount = container.querySelector<HTMLSelectElement>('[data-pb-loop-count]')!;
-  const pbErrorEl = container.querySelector<HTMLElement>('[data-pb-error]')!;
-  const pbDeleteBtn = container.querySelector<HTMLButtonElement>('[data-pb-delete]')!;
-  const pbCancelBtn = container.querySelector<HTMLButtonElement>('[data-pb-cancel]')!;
+  // Playback Event Dialog controller (Tempo BPM calculator + Infinite/Finite Loops)
+  const playbackDialogEl = container.querySelector<HTMLDialogElement>('[data-playback-dialog]')!;
+  const playbackDialog = createPlaybackDialogController(
+    playbackDialogEl,
+    store,
+    auditioner,
+    () => {
+      if (transport.getState().status === 'playing') {
+        transport.pause();
+      }
+    },
+  );
 
   // Dedicated Envelope Event Dialog controller (Sq1 / Sq2)
   const envelopeDialogEl = container.querySelector<HTMLDialogElement>('[data-envelope-dialog]')!;
@@ -259,8 +285,30 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   let drag: DragInteraction = { kind: 'none' };
   let lastTempoForToolbar = -1;
   let lastBarForToolbar = -1;
+  let lengthDisplayMode: LengthDisplayMode = 'frames';
+  let lastLengthModeForToolbar: LengthDisplayMode | null = null;
   let syncingHScroll = false;
   let lastLoadedCompiled: CompiledSong | null = null;
+
+  // Restore persisted Length display mode ('frames' vs 'relative')
+  try {
+    if (window.localStorage.getItem(LENGTH_MODE_STORAGE_KEY) === 'relative') {
+      lengthDisplayMode = 'relative';
+    }
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+
+  function syncLengthModeButton(): void {
+    const isRel = lengthDisplayMode === 'relative';
+    lengthModeToggleBtn.textContent = isRel ? '\u266a' : 'f';
+    lengthModeToggleBtn.classList.toggle('is-active', isRel);
+    lengthModeToggleBtn.title = isRel
+      ? 'Showing bar-relative note values (click to switch to frames)'
+      : 'Showing raw frames (click to switch to bar-relative note values)';
+    lengthModeToggleBtn.setAttribute('aria-pressed', String(isRel));
+  }
+  syncLengthModeButton();
 
   // Import dialog tracking for default vs user-edited base addresses
   const importBaseUserEdited: Record<ChannelId, boolean> = {
@@ -268,15 +316,6 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     sq2: false,
     tri: false,
   };
-
-  // Playback dialog edit context
-  type PlaybackEditTarget =
-    | { readonly mode: 'insert' }
-    | { readonly mode: 'edit-tempo'; readonly originalFrame: number }
-    | { readonly mode: 'edit-infinite-loop' }
-    | { readonly mode: 'edit-finite-loop'; readonly loopId: string };
-
-  let pbEditTarget: PlaybackEditTarget = { mode: 'insert' };
 
   /** Maps monotonically increasing engine frames back to the visual timeline frame (wrapping through finite + infinite loops). */
   function toVisualFrame(rawEngineFrame: number, song: Song): number {
@@ -296,6 +335,24 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       if (end > maxEnd) maxEnd = end;
     }
     return maxEnd > minStart ? { startFrame: minStart, endFrame: maxEnd } : null;
+  }
+
+  function isAnyModalOpen(): boolean {
+    return (
+      playbackDialog.isOpen() ||
+      envelopeDialog.isOpen() ||
+      importDialog.open ||
+      exportDialog.open
+    );
+  }
+
+  function clearHoverState(): void {
+    if (hoverInsert !== null || hoveredEraseNoteId !== null || hoveredKeyPitch !== null) {
+      hoverInsert = null;
+      hoveredEraseNoteId = null;
+      hoveredKeyPitch = null;
+      redrawAll();
+    }
   }
 
   function getSong(): Song {
@@ -333,7 +390,34 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   }
 
-  function buildViewport(): RenderViewport {
+  function computeDragPreviewNotes(song: Song): readonly SongNote[] | null {
+    const baseNotes = song.tracks[activeChannel].notes;
+    if (drag.kind === 'move-notes') {
+      if (drag.deltaFrames === 0 && drag.deltaPitch === 0) return null;
+      return computeMovedChannelNotes(
+        baseNotes,
+        activeChannel,
+        selectedNoteIds,
+        drag.deltaFrames,
+        drag.deltaPitch,
+      );
+    }
+    if (drag.kind === 'resize-note') {
+      return computeResizedChannelNotes(baseNotes, drag.noteId, drag.previewDuration);
+    }
+    if (drag.kind === 'insert-drag') {
+      const previewNote: SongNote = {
+        id: drag.noteId,
+        startFrame: drag.startFrame,
+        durationFrames: drag.previewDuration,
+        pitch: drag.pitch,
+      };
+      return mergeMonophonicNotes(baseNotes, [previewNote]);
+    }
+    return null;
+  }
+
+  function buildViewport(song: Song): RenderViewport {
     return {
       scrollX,
       scrollY,
@@ -345,13 +429,14 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       hoverInsert,
       marquee,
       hoveredKeyPitch,
+      activeChannelNotesOverride: computeDragPreviewNotes(song),
     };
   }
 
   function redrawAll(): void {
     clampScroll();
     const song = getSong();
-    const vp = buildViewport();
+    const vp = buildViewport(song);
     eventHits = renderEventsCanvas(eventsCanvas, song, vp);
     renderKeyboardCanvas(keyboardCanvas, vp);
     renderPianoRollCanvas(rollCanvas, song, vp);
@@ -360,7 +445,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   function rebuildLengthButtons(force = false): void {
     const song = getSong();
     const tempo = getActiveTempo();
-    if (!force && tempo === lastTempoForToolbar && song.barFrames === lastBarForToolbar) {
+    if (
+      !force &&
+      tempo === lastTempoForToolbar &&
+      song.barFrames === lastBarForToolbar &&
+      lengthDisplayMode === lastLengthModeForToolbar
+    ) {
       // Just update active button highlight
       lengthBtnsContainer.querySelectorAll<HTMLButtonElement>('[data-len-frames]').forEach((b) => {
         b.classList.toggle('is-active', Number(b.dataset.lenFrames) === selectedDuration);
@@ -370,6 +460,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
     lastTempoForToolbar = tempo;
     lastBarForToolbar = song.barFrames;
+    lastLengthModeForToolbar = lengthDisplayMode;
     const options = getTempoDurations(tempo);
 
     // Ensure selectedDuration exists in the current tempo table
@@ -384,12 +475,21 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       btn.className = `btn btn-len${opt.frames === selectedDuration ? ' is-active' : ''}`;
       btn.dataset.lenFrames = String(opt.frames);
 
-      // Show frame count + optional bar fraction hint when it divides barFrames cleanly
-      const barDiv = song.barFrames / opt.frames;
-      const fracHint =
-        Number.isInteger(barDiv) && barDiv >= 1 && barDiv <= 32 ? ` (1/${barDiv})` : '';
-      btn.textContent = `${opt.frames}f`;
-      btn.title = `${opt.frames} frames${fracHint} — FF1 length code $${opt.lengthIndex.toString(16).toUpperCase()}`;
+      const rel = classifyBarRelativeDuration(opt.frames, song.barFrames);
+      btn.dataset.noteKind = rel.kind;
+
+      const hexCode = opt.lengthIndex.toString(16).toUpperCase();
+      btn.title =
+        rel.kind !== 'frames'
+          ? `${rel.description} \u2014 ${opt.frames} frames (FF1 code $${hexCode})`
+          : `${opt.frames} frames (FF1 code $${hexCode})`;
+      btn.setAttribute('aria-label', btn.title);
+
+      if (lengthDisplayMode === 'relative' && mountNoteValueIcon(btn, rel.kind)) {
+        btn.classList.add('btn-len-icon');
+      } else {
+        btn.textContent = `${opt.frames}f`;
+      }
 
       btn.addEventListener('click', () => {
         selectedDuration = opt.frames;
@@ -562,74 +662,6 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       }
     }
     return null;
-  }
-
-  function syncPlaybackDialogVisibility(): void {
-    const action = pbActionSelect.value;
-    const isTempo = action === 'tempo';
-    pbTempoSection.hidden = !isTempo;
-    pbLoopSection.hidden = isTempo;
-    // Show Frame # only for Tempo Change; Loop has explicit Start/End Frame fields.
-    pbFrameWrap.hidden = !isTempo;
-    pbErrorEl.hidden = true;
-  }
-
-  function openPlaybackInsertDialog(frame: number, defaultAction: 'tempo' | 'loop' = 'tempo'): void {
-    const song = getSong();
-    pbEditTarget = { mode: 'insert' };
-    pbDialogTitle.textContent = 'Insert Playback Event';
-    pbActionWrap.hidden = false;
-    pbActionSelect.value = defaultAction;
-
-    pbFrameInput.value = String(frame);
-    pbFrameInput.disabled = false;
-    pbTempoValue.value = String(getTempoAtFrame(song.tempoEvents, frame));
-
-    const sel = getSelectionBounds();
-    pbLoopStart.value = String(sel ? sel.startFrame : frame);
-    pbLoopEnd.value = String(sel ? sel.endFrame : frame + song.barFrames);
-    pbLoopCount.value = song.loop === null ? '0' : '1';
-
-    pbDeleteBtn.hidden = true;
-    syncPlaybackDialogVisibility();
-    playbackDialog.showModal();
-  }
-
-  function openPlaybackEditDialog(hit: EventChipHit): void {
-    const song = getSong();
-    pbActionWrap.hidden = true;
-    pbErrorEl.hidden = true;
-
-    if (hit.kind === 'tempo') {
-      pbEditTarget = { mode: 'edit-tempo', originalFrame: hit.frame };
-      pbDialogTitle.textContent = 'Edit Tempo Change';
-      pbActionSelect.value = 'tempo';
-      pbFrameInput.value = String(hit.frame);
-      pbFrameInput.disabled = hit.frame === 0;
-      pbTempoValue.value = String(hit.value);
-      pbDeleteBtn.hidden = hit.frame === 0;
-    } else if (hit.kind === 'loop-infinite' && song.loop) {
-      pbEditTarget = { mode: 'edit-infinite-loop' };
-      pbDialogTitle.textContent = 'Edit Infinite Loop ($D0)';
-      pbActionSelect.value = 'loop';
-      pbLoopStart.value = String(song.loop.startFrame);
-      pbLoopEnd.value = String(song.loop.endFrame);
-      pbLoopCount.value = '0';
-      pbDeleteBtn.hidden = false;
-    } else if (hit.kind === 'loop-finite' && hit.loopId) {
-      const fl = song.finiteLoops.find((l) => l.id === hit.loopId);
-      if (!fl) return;
-      pbEditTarget = { mode: 'edit-finite-loop', loopId: fl.id };
-      pbDialogTitle.textContent = `Edit Finite Loop ($D${fl.repeatCount})`;
-      pbActionSelect.value = 'loop';
-      pbLoopStart.value = String(fl.startFrame);
-      pbLoopEnd.value = String(fl.endFrame);
-      pbLoopCount.value = String(fl.repeatCount);
-      pbDeleteBtn.hidden = false;
-    }
-
-    syncPlaybackDialogVisibility();
-    playbackDialog.showModal();
   }
 
   function refreshExportDialog(): void {
@@ -839,6 +871,17 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     });
   }
 
+  lengthModeToggleBtn.addEventListener('click', () => {
+    lengthDisplayMode = lengthDisplayMode === 'frames' ? 'relative' : 'frames';
+    try {
+      window.localStorage.setItem(LENGTH_MODE_STORAGE_KEY, lengthDisplayMode);
+    } catch {
+      // Ignore storage errors.
+    }
+    syncLengthModeButton();
+    rebuildLengthButtons(true);
+  });
+
   // Channel sidebar controls
   container.querySelectorAll<HTMLButtonElement>('[data-active-channel]').forEach((btn) => {
     btn.addEventListener('click', () => setActiveChannel(btn.dataset.activeChannel as ChannelId));
@@ -918,9 +961,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     btn.addEventListener('click', () => {
       const kind = btn.dataset.insertEvent;
       if (kind === 'tempo') {
-        openPlaybackInsertDialog(playheadFrame, 'tempo');
+        playbackDialog.openInsert(playheadFrame, 'tempo', getSelectionBounds());
       } else if (kind === 'loop') {
-        openPlaybackInsertDialog(playheadFrame, 'loop');
+        playbackDialog.openInsert(playheadFrame, 'loop', getSelectionBounds());
       } else if (kind === 'sq1-env') {
         envelopeDialog.open({ channel: 'sq1', frame: playheadFrame });
       } else if (kind === 'sq2-env') {
@@ -936,73 +979,25 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     redrawAll();
   });
 
-  // ---- Playback Event Dialog wiring ----
-  pbActionSelect.addEventListener('change', syncPlaybackDialogVisibility);
-  pbCancelBtn.addEventListener('click', () => playbackDialog.close());
+  /** Snaps a ruler X coordinate to the nearest bar line (including frame 0 and pickup offset) if within 10px. */
+  function snapPlayheadToBarLine(canvasX: number, bypassSnap: boolean): number {
+    const rawFrame = Math.max(0, xToFrame(canvasX, scrollX, pxPerFrame));
+    if (bypassSnap) return Math.round(rawFrame);
 
-  pbDeleteBtn.addEventListener('click', () => {
-    if (pbEditTarget.mode === 'edit-tempo' && pbEditTarget.originalFrame > 0) {
-      store.removeTempoEvent(pbEditTarget.originalFrame);
-    } else if (pbEditTarget.mode === 'edit-infinite-loop') {
-      store.setLoop(null);
-    } else if (pbEditTarget.mode === 'edit-finite-loop') {
-      store.removeFiniteLoop(pbEditTarget.loopId);
-    }
-    playbackDialog.close();
-  });
+    const song = getSong();
+    const bar = Math.max(1, song.barFrames);
+    const offset = Math.max(0, song.barOffsetFrames);
+    const k = Math.max(0, Math.round((rawFrame - offset) / bar));
+    const periodicBarFrame = offset + k * bar;
 
-  playbackForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    pbErrorEl.hidden = true;
+    const periodicDistPx = Math.abs(frameToX(periodicBarFrame, scrollX, pxPerFrame) - canvasX);
+    const zeroDistPx = Math.abs(frameToX(0, scrollX, pxPerFrame) - canvasX);
 
-    if (pbActionSelect.value === 'tempo') {
-      const frame = Math.max(0, Number.parseInt(pbFrameInput.value, 10) || 0);
-      const tempoIdx = Number.parseInt(pbTempoValue.value, 10) || 0;
-      if (
-        pbEditTarget.mode === 'edit-tempo' &&
-        pbEditTarget.originalFrame > 0 &&
-        pbEditTarget.originalFrame !== frame
-      ) {
-        store.removeTempoEvent(pbEditTarget.originalFrame);
-      }
-      store.setTempoEvent(frame, tempoIdx);
-      playbackDialog.close();
-      return;
-    }
+    const bestFrame = zeroDistPx < periodicDistPx ? 0 : periodicBarFrame;
+    const bestDistPx = Math.min(zeroDistPx, periodicDistPx);
 
-    // Loop (infinite $D0 when count === 0, finite $D1-$D7 when count in 1..7)
-    const startFrame = Math.max(0, Number.parseInt(pbLoopStart.value, 10) || 0);
-    const endFrame = Math.max(startFrame + 1, Number.parseInt(pbLoopEnd.value, 10) || startFrame + getSong().barFrames);
-    const repeatCount = Math.max(0, Math.min(7, Number.parseInt(pbLoopCount.value, 10) || 0));
-
-    let err: string | null = null;
-
-    if (repeatCount === 0) {
-      // Converting from an edited finite loop into the infinite loop? Remove old finite loop first.
-      if (pbEditTarget.mode === 'edit-finite-loop') {
-        store.removeFiniteLoop(pbEditTarget.loopId);
-      }
-      err = store.setLoop({ startFrame, endFrame });
-    } else {
-      // Converting from infinite loop into finite loop? Clear infinite loop first.
-      if (pbEditTarget.mode === 'edit-infinite-loop') {
-        store.setLoop(null);
-      }
-      err = store.upsertFiniteLoop({
-        id: pbEditTarget.mode === 'edit-finite-loop' ? pbEditTarget.loopId : undefined,
-        startFrame,
-        endFrame,
-        repeatCount,
-      });
-    }
-
-    if (err) {
-      pbErrorEl.textContent = err;
-      pbErrorEl.hidden = false;
-      return;
-    }
-    playbackDialog.close();
-  });
+    return bestDistPx <= 10 ? bestFrame : Math.round(rawFrame);
+  }
 
   // ---- Events Canvas (Playhead Ruler + 3 Song Event lanes) ----
   eventsCanvas.addEventListener('mousedown', (e) => {
@@ -1013,7 +1008,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
     if (y < RULER_HEIGHT) {
       drag = { kind: 'scrub-playhead' };
-      const targetTimelineFrame = Math.max(0, Math.round(xToFrame(x, scrollX, pxPerFrame)));
+      const targetTimelineFrame = snapPlayheadToBarLine(x, e.altKey);
       playAnchorTimelineFrame = targetTimelineFrame;
       playAnchorScrollX = scrollX;
       transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
@@ -1037,12 +1032,14 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     const snappedFrame = hit ? hit.frame : snapFrameForInsert(xToFrame(x, scrollX, pxPerFrame), e.altKey);
 
     if (lane === 'playback') {
+      clearHoverState();
       if (hit) {
-        openPlaybackEditDialog(hit);
+        playbackDialog.openEdit(hit);
       } else {
-        openPlaybackInsertDialog(snappedFrame, 'tempo');
+        playbackDialog.openInsert(snappedFrame, 'tempo', getSelectionBounds());
       }
     } else {
+      clearHoverState();
       envelopeDialog.open({
         channel: lane,
         frame: snappedFrame,
@@ -1136,6 +1133,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
     // Shift + Drag anywhere starts a box selection marquee
     if (e.shiftKey && activeTool === 'insert') {
+      selectedNoteIds.clear();
+      barFromSelBtn.disabled = true;
       drag = { kind: 'marquee', startFrame: rawFrame, startPitch: pitch };
       marquee = { startFrame: rawFrame, endFrame: rawFrame, minPitch: pitch, maxPitch: pitch };
       redrawAll();
@@ -1164,14 +1163,20 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         }
         barFromSelBtn.disabled = selectedNoteIds.size === 0;
         if (hit.onRightEdge && selectedNoteIds.size === 1) {
-          drag = { kind: 'resize-note', noteId: hit.note.id, startFrame: hit.note.startFrame };
+          drag = {
+            kind: 'resize-note',
+            noteId: hit.note.id,
+            startFrame: hit.note.startFrame,
+            originalDuration: hit.note.durationFrames,
+            previewDuration: hit.note.durationFrames,
+          };
         } else {
           drag = {
             kind: 'move-notes',
             anchorFrame: snapFrameForInsert(rawFrame, e.altKey),
             anchorPitch: pitch,
-            appliedDf: 0,
-            appliedDp: 0,
+            deltaFrames: 0,
+            deltaPitch: 0,
           };
         }
         redrawAll();
@@ -1190,32 +1195,47 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       selectedNoteIds = new Set([hit.note.id]);
       barFromSelBtn.disabled = false;
       if (hit.onRightEdge) {
-        drag = { kind: 'resize-note', noteId: hit.note.id, startFrame: hit.note.startFrame };
+        drag = {
+          kind: 'resize-note',
+          noteId: hit.note.id,
+          startFrame: hit.note.startFrame,
+          originalDuration: hit.note.durationFrames,
+          previewDuration: hit.note.durationFrames,
+        };
       } else {
         drag = {
           kind: 'move-notes',
           anchorFrame: snapFrameForInsert(rawFrame, e.altKey),
           anchorPitch: pitch,
-          appliedDf: 0,
-          appliedDp: 0,
+          deltaFrames: 0,
+          deltaPitch: 0,
         };
       }
       redrawAll();
       return;
     }
 
-    // Insert new note on active channel (if enabled & pitch in range)
+    // Insert new note on active channel (previewed non-destructively until mouseup)
     const song = getSong();
     if (song.channelModes[activeChannel] !== 'enabled' || !isPitchInRange(activeChannel, pitch)) {
       return;
     }
 
     const startFrame = snapFrameForInsert(rawFrame, e.altKey);
-    const noteId = store.insertNote(activeChannel, startFrame, selectedDuration, pitch);
-    selectedNoteIds = new Set([noteId]);
+    const previewId = '__preview_insert__';
+    selectedNoteIds = new Set([previewId]);
     barFromSelBtn.disabled = false;
     hoverInsert = null;
-    drag = { kind: 'insert-drag', noteId, startFrame, pitch };
+    drag = {
+      kind: 'insert-drag',
+      noteId: previewId,
+      startFrame,
+      pitch,
+      previewDuration: selectedDuration,
+      startClientX: e.clientX,
+      hasDragged: false,
+    };
+    redrawAll();
 
     if (transport.getState().status !== 'playing') {
       void auditioner.play(activeChannel, pitch, 180);
@@ -1223,6 +1243,17 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   });
 
   function onWindowMouseMove(e: MouseEvent): void {
+    // Do not highlight keys, ghost notes, or erase targets while any modal dialog is open.
+    if (isAnyModalOpen()) {
+      clearHoverState();
+      return;
+    }
+
+    // If a mouseup was missed (e.g. across a window switch), clear stale drag state.
+    if (drag.kind !== 'none' && e.buttons === 0) {
+      onWindowMouseUp();
+    }
+
     const rect = rollCanvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
@@ -1231,10 +1262,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
     if (drag.kind === 'scrub-playhead') {
       const evRect = eventsCanvas.getBoundingClientRect();
-      const targetTimelineFrame = Math.max(
-        0,
-        Math.round(xToFrame(e.clientX - evRect.left, scrollX, pxPerFrame)),
-      );
+      const targetTimelineFrame = snapPlayheadToBarLine(e.clientX - evRect.left, e.altKey);
       playAnchorTimelineFrame = targetTimelineFrame;
       playAnchorScrollX = scrollX;
       transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
@@ -1249,30 +1277,40 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
 
     if (drag.kind === 'insert-drag' || drag.kind === 'resize-note') {
+      if (drag.kind === 'insert-drag' && !drag.hasDragged) {
+        // Require a deliberate horizontal drag (>= 6px) before resizing a freshly inserted note,
+        // preventing window-focus synthetic mousemove events or tiny click jitter from shrinking it.
+        if (Math.abs(e.clientX - drag.startClientX) < 6) {
+          return;
+        }
+        drag = { ...drag, hasDragged: true };
+      }
       const song = getSong();
       const tempo = getTempoAtFrame(song.tempoEvents, drag.startFrame);
       const rawDur = Math.max(1, rawFrame - drag.startFrame);
       const snappedDur = snapToValidDuration(rawDur, tempo);
-      selectedDuration = snappedDur;
-      store.resizeNote(activeChannel, drag.noteId, snappedDur);
-      rebuildLengthButtons();
+      if (snappedDur !== drag.previewDuration) {
+        drag = { ...drag, previewDuration: snappedDur };
+        selectedDuration = snappedDur;
+        rebuildLengthButtons();
+        redrawAll();
+      }
       return;
     }
 
     if (drag.kind === 'move-notes') {
       const snappedFrame = snapFrameForInsert(rawFrame, e.altKey);
-      const totalDf = snappedFrame - drag.anchorFrame;
-      const totalDp = pitch - drag.anchorPitch;
-      const stepDf = totalDf - drag.appliedDf;
-      const stepDp = totalDp - drag.appliedDp;
-      if (stepDf !== 0 || stepDp !== 0) {
-        store.moveNotes(activeChannel, selectedNoteIds, stepDf, stepDp);
-        drag = {
-          ...drag,
-          appliedDf: drag.appliedDf + stepDf,
-          appliedDp: drag.appliedDp + stepDp,
-        };
-        if (stepDp !== 0 && transport.getState().status !== 'playing' && isPitchInRange(activeChannel, pitch)) {
+      const nextDf = snappedFrame - drag.anchorFrame;
+      const nextDp = pitch - drag.anchorPitch;
+      if (nextDf !== drag.deltaFrames || nextDp !== drag.deltaPitch) {
+        const pitchChanged = nextDp !== drag.deltaPitch;
+        drag = { ...drag, deltaFrames: nextDf, deltaPitch: nextDp };
+        redrawAll();
+        if (
+          pitchChanged &&
+          transport.getState().status !== 'playing' &&
+          isPitchInRange(activeChannel, pitch)
+        ) {
           void auditioner.play(activeChannel, pitch, 140);
         }
       }
@@ -1301,7 +1339,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
 
     // Idle hover over piano roll -> show valid-insert preview, erase target outline, & cursor readout
-    const insideRoll = x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+    const insideRoll =
+      e.target === rollCanvas && x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
     if (!insideRoll) {
       if (hoverInsert !== null || hoveredEraseNoteId !== null) {
         hoverInsert = null;
@@ -1375,7 +1414,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   }
 
   function onWindowMouseUp(): void {
-    if (drag.kind === 'marquee' && marquee) {
+    const finished = drag;
+    drag = { kind: 'none' };
+
+    if (finished.kind === 'marquee' && marquee) {
       const fMin = Math.min(marquee.startFrame, marquee.endFrame);
       const fMax = Math.max(marquee.startFrame, marquee.endFrame);
       const song = getSong();
@@ -1395,8 +1437,29 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       barFromSelBtn.disabled = selectedNoteIds.size === 0;
       marquee = null;
       redrawAll();
+    } else if (finished.kind === 'move-notes') {
+      if (finished.deltaFrames !== 0 || finished.deltaPitch !== 0) {
+        store.moveNotes(activeChannel, selectedNoteIds, finished.deltaFrames, finished.deltaPitch);
+      } else {
+        redrawAll();
+      }
+    } else if (finished.kind === 'resize-note') {
+      if (finished.previewDuration !== finished.originalDuration) {
+        store.resizeNote(activeChannel, finished.noteId, finished.previewDuration);
+      } else {
+        redrawAll();
+      }
+    } else if (finished.kind === 'insert-drag') {
+      const committedId = store.insertNote(
+        activeChannel,
+        finished.startFrame,
+        finished.previewDuration,
+        finished.pitch,
+      );
+      selectedNoteIds = new Set([committedId]);
+      barFromSelBtn.disabled = false;
+      redrawAll();
     }
-    drag = { kind: 'none' };
   }
 
   function onKeyDown(e: KeyboardEvent): void {
@@ -1406,12 +1469,21 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       tag === 'INPUT' ||
       tag === 'TEXTAREA' ||
       tag === 'SELECT' ||
-      playbackDialog.open ||
-      envelopeDialog.isOpen() ||
-      importDialog.open ||
-      exportDialog.open ||
+      isAnyModalOpen() ||
       container.hidden
     ) {
+      return;
+    }
+
+    if (e.key === 'Escape' && (drag.kind !== 'none' || marquee !== null)) {
+      e.preventDefault();
+      if (drag.kind === 'insert-drag') {
+        selectedNoteIds.clear();
+        barFromSelBtn.disabled = true;
+      }
+      drag = { kind: 'none' };
+      marquee = null;
+      redrawAll();
       return;
     }
 
@@ -1511,8 +1583,21 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const resizeObserver = new ResizeObserver(() => redrawAll());
   resizeObserver.observe(rollWrap);
 
+  function onWindowBlur(): void {
+    if (drag.kind !== 'none' || marquee !== null) {
+      if (drag.kind === 'insert-drag') {
+        selectedNoteIds.clear();
+        barFromSelBtn.disabled = true;
+      }
+      drag = { kind: 'none' };
+      marquee = null;
+      redrawAll();
+    }
+  }
+
   window.addEventListener('mousemove', onWindowMouseMove);
   window.addEventListener('mouseup', onWindowMouseUp);
+  window.addEventListener('blur', onWindowBlur);
   window.addEventListener('keydown', onKeyDown);
 
   const unsubStore = store.subscribe(() => {
@@ -1533,6 +1618,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     resizeObserver.disconnect();
     window.removeEventListener('mousemove', onWindowMouseMove);
     window.removeEventListener('mouseup', onWindowMouseUp);
+    window.removeEventListener('blur', onWindowBlur);
     window.removeEventListener('keydown', onKeyDown);
     envelopeDialog.dispose();
     auditioner.stop();

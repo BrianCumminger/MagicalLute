@@ -54,6 +54,8 @@ export interface RenderViewport {
   readonly hoverInsert: HoverInsertPreview | null;
   readonly marquee: SelectionMarquee | null;
   readonly hoveredKeyPitch: number | null;
+  /** Optional non-destructive preview of activeChannel's notes during drag/resize/insert. */
+  readonly activeChannelNotesOverride?: readonly SongNote[] | null;
 }
 
 export interface EventChipHit {
@@ -210,32 +212,6 @@ export function renderEventsCanvas(
     ctx.lineTo(lx1, playbackY + 2);
     ctx.stroke();
     ctx.lineWidth = 1;
-
-    hits.push(
-      drawEventChip(ctx, lx0, playbackY, `Loop ∞ In`, '#5947b8', '#e8e2ff', {
-        lane: 'playback',
-        kind: 'loop-infinite',
-        frame: song.loop.startFrame,
-        value: 0,
-      }),
-    );
-    hits.push(
-      drawEventChip(
-        ctx,
-        lx1,
-        playbackY,
-        `Loop ∞ Out`,
-        '#5947b8',
-        '#e8e2ff',
-        {
-          lane: 'playback',
-          kind: 'loop-infinite',
-          frame: song.loop.endFrame,
-          value: 0,
-        },
-        'right',
-      ),
-    );
   }
 
   for (const fl of song.finiteLoops) {
@@ -253,31 +229,85 @@ export function renderEventsCanvas(
     ctx.lineTo(fx1, playbackY + EVENT_ROW_HEIGHT - 2);
     ctx.stroke();
     ctx.lineWidth = 1;
-
-    const label = `Loop ×${fl.repeatCount + 1}`;
-    hits.push(
-      drawEventChip(ctx, fx0, playbackY, label, '#87336e', '#ffd9f3', {
-        lane: 'playback',
-        kind: 'loop-finite',
-        frame: fl.startFrame,
-        value: fl.repeatCount,
-        loopId: fl.id,
-      }),
-    );
   }
 
-  for (const ev of song.tempoEvents) {
-    const x = frameToX(ev.frame, vp.scrollX, vp.pxPerFrame);
-    if (x < -100 || x > width + 20) continue;
-    const hexCode = (0xf9 + ev.tempoIndex).toString(16).toUpperCase();
-    hits.push(
-      drawEventChip(ctx, x, playbackY, `T${ev.tempoIndex} ($${hexCode})`, '#5d5e32ff', '#d4f8ff', {
-        lane: 'playback',
-        kind: 'tempo',
-        frame: ev.frame,
-        value: ev.tempoIndex,
-      }),
+  // Group left-anchored Playback chips by frame so simultaneous Tempo / Loop events
+  // sit side-by-side and only the first chip carries the downward anchor pointer.
+  const playbackCursorByFrame = new Map<number, number>();
+  const pushPlaybackLeftChip = (
+    frame: number,
+    label: string,
+    fill: string,
+    textColor: string,
+    meta: Omit<EventChipHit, 'x' | 'width'>,
+  ): void => {
+    const baseX = frameToX(frame, vp.scrollX, vp.pxPerFrame);
+    if (baseX < -280 || baseX > width + 20) return;
+    const offset = playbackCursorByFrame.get(frame) ?? 0;
+    const hit = drawEventChip(
+      ctx,
+      baseX + offset,
+      playbackY,
+      label,
+      fill,
+      textColor,
+      meta,
+      'left',
+      offset === 0 ? 'left' : 'none',
     );
+    hits.push(hit);
+    playbackCursorByFrame.set(frame, offset + hit.width + 2);
+  };
+
+  for (const ev of song.tempoEvents) {
+    const hexCode = (0xf9 + ev.tempoIndex).toString(16).toUpperCase();
+    pushPlaybackLeftChip(ev.frame, `T${ev.tempoIndex} ($${hexCode})`, '#5d5e32ff', '#d4f8ff', {
+      lane: 'playback',
+      kind: 'tempo',
+      frame: ev.frame,
+      value: ev.tempoIndex,
+    });
+  }
+
+  if (song.loop) {
+    pushPlaybackLeftChip(song.loop.startFrame, `Loop ∞ In`, '#5947b8', '#e8e2ff', {
+      lane: 'playback',
+      kind: 'loop-infinite',
+      frame: song.loop.startFrame,
+      value: 0,
+    });
+
+    const lx1 = frameToX(song.loop.endFrame, vp.scrollX, vp.pxPerFrame);
+    if (lx1 >= -20 && lx1 <= width + 140) {
+      hits.push(
+        drawEventChip(
+          ctx,
+          lx1,
+          playbackY,
+          `Loop ∞ Out`,
+          '#5947b8',
+          '#e8e2ff',
+          {
+            lane: 'playback',
+            kind: 'loop-infinite',
+            frame: song.loop.endFrame,
+            value: 0,
+          },
+          'right',
+          'right',
+        ),
+      );
+    }
+  }
+
+  for (const fl of song.finiteLoops) {
+    pushPlaybackLeftChip(fl.startFrame, `Loop ×${fl.repeatCount + 1}`, '#87336e', '#ffd9f3', {
+      lane: 'playback',
+      kind: 'loop-finite',
+      frame: fl.startFrame,
+      value: fl.repeatCount,
+      loopId: fl.id,
+    });
   }
 
   // Row 1 & Row 2: Sq1 & Sq2 Envelope Pattern & Speed chips
@@ -287,25 +317,39 @@ export function renderEventsCanvas(
   ];
 
   for (const lane of sqLanes) {
-    // Group events at the same frame so pattern + speed chips sit side by side cleanly.
+    // Group events at the same frame (pattern before speed) so only the first carries the downward pointer.
     const cursorOffsetByFrame = new Map<number, number>();
-    for (const ev of song.tracks[lane.channel].envelopeEvents) {
+    const sortedEvents = [...song.tracks[lane.channel].envelopeEvents].sort((a, b) => {
+      if (a.frame !== b.frame) return a.frame - b.frame;
+      return a.kind === b.kind ? 0 : a.kind === 'pattern' ? -1 : 1;
+    });
+    for (const ev of sortedEvents) {
       const baseX = frameToX(ev.frame, vp.scrollX, vp.pxPerFrame);
-      if (baseX < -120 || baseX > width + 20) continue;
+      if (baseX < -240 || baseX > width + 20) continue;
       const offset = cursorOffsetByFrame.get(ev.frame) ?? 0;
       const label =
         ev.kind === 'pattern'
           ? `Env E${ev.value.toString(16).toUpperCase()}`
           : `Spd ${ev.value.toString(16).toUpperCase().padStart(2, '0')}`;
 
-      const hit = drawEventChip(ctx, baseX + offset, lane.rowY, label, lane.bg, lane.text, {
-        lane: lane.channel,
-        kind: ev.kind,
-        frame: ev.frame,
-        value: ev.value,
-      });
+      const hit = drawEventChip(
+        ctx,
+        baseX + offset,
+        lane.rowY,
+        label,
+        lane.bg,
+        lane.text,
+        {
+          lane: lane.channel,
+          kind: ev.kind,
+          frame: ev.frame,
+          value: ev.value,
+        },
+        'left',
+        offset === 0 ? 'left' : 'none',
+      );
       hits.push(hit);
-      cursorOffsetByFrame.set(ev.frame, offset + hit.width + 4);
+      cursorOffsetByFrame.set(ev.frame, offset + hit.width + 2);
     }
   }
 
@@ -341,6 +385,7 @@ function drawEventChip(
   textColor: string,
   meta: Omit<EventChipHit, 'x' | 'width'>,
   align: 'left' | 'right' = 'left',
+  tail: 'left' | 'right' | 'none' = align,
 ): EventChipHit {
   ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   const textW = ctx.measureText(label).width;
@@ -363,7 +408,7 @@ function drawEventChip(
   ctx.lineJoin = 'round';
 
   ctx.beginPath();
-  if (align === 'left') {
+  if (tail === 'left') {
     // Sharp bottom-left pointer landing directly on `x` (exact event frame)
     ctx.moveTo(x + r, y);
     ctx.lineTo(right - r, y);
@@ -374,13 +419,24 @@ function drawEventChip(
     ctx.lineTo(x, tipY);
     ctx.lineTo(x, y + r);
     ctx.quadraticCurveTo(x, y, x + r, y);
-  } else {
+  } else if (tail === 'right') {
     // Mirrored sharp bottom-right pointer landing directly on `right` (Loop Out frame)
     ctx.moveTo(x + r, y);
     ctx.lineTo(right - r, y);
     ctx.quadraticCurveTo(right, y, right, y + r);
     ctx.lineTo(right, tipY);
     ctx.lineTo(right - tailW, bodyBottom);
+    ctx.lineTo(x + r, bodyBottom);
+    ctx.quadraticCurveTo(x, bodyBottom, x, bodyBottom - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+  } else {
+    // Continuation chip at the same frame — plain rounded pill with no downward pointer
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(right - r, y);
+    ctx.quadraticCurveTo(right, y, right, y + r);
+    ctx.lineTo(right, bodyBottom - r);
+    ctx.quadraticCurveTo(right, bodyBottom, right - r, bodyBottom);
     ctx.lineTo(x + r, bodyBottom);
     ctx.quadraticCurveTo(x, bodyBottom, x, bodyBottom - r);
     ctx.lineTo(x, y + r);
@@ -427,7 +483,9 @@ export function renderKeyboardCanvas(
     const semitone = pitch % 12;
     const isBlack = BLACK_KEY_SEMITONES.has(semitone);
     const inRange = pitch >= playable.min && pitch <= playable.max;
-    const isHovered = vp.hoveredKeyPitch === pitch;
+    const isHovered =
+      vp.hoveredKeyPitch === pitch ||
+      (vp.hoverInsert !== null && vp.hoverInsert.pitch === pitch);
 
     if (isHovered && inRange) {
       ctx.fillStyle = activeColor;
@@ -576,7 +634,10 @@ export function renderPianoRollCanvas(
 
     const alpha = mode === 'dimmed' ? 0.28 : 1.0;
     const isActiveCh = ch === vp.activeChannel;
-    const notes = song.tracks[ch].notes;
+    const notes =
+      isActiveCh && vp.activeChannelNotesOverride
+        ? vp.activeChannelNotesOverride
+        : song.tracks[ch].notes;
     const envEvents = ch === 'tri' ? null : song.tracks[ch].envelopeEvents;
 
     ctx.save();

@@ -80,6 +80,14 @@
         <button type="button" class="btn btn-xs" data-len-step="1" title="Longer valid length (+)">
           +
         </button>
+        <button
+          type="button"
+          class="btn btn-xs btn-len-mode"
+          data-action="toggle-length-mode"
+          title="Switch length labels between frames (f) and bar-relative note values (♪)"
+        >
+          f
+        </button>
       </div>
 
       <div class="daw-group daw-group-right">
@@ -307,16 +315,76 @@
         </label>
 
         <div class="dialog-section" data-pb-tempo-section>
-          <label class="dialog-field">
-            <span>Tempo Table</span>
-            <select class="ui-field field-select" data-pb-tempo-value>
-              <option value="0">Tempo 0 ($F9) &mdash; 12..192f</option>
-              <option value="1">Tempo 1 ($FA) &mdash; 7..120f</option>
-              <option value="2">Tempo 2 ($FB) &mdash; 3..144f</option>
-              <option value="3">Tempo 3 ($FC) &mdash; 2..120f</option>
-              <option value="4">Tempo 4 ($FD) &mdash; 3..108f</option>
-              <option value="5">Tempo 5 ($FE) &mdash; 2..96f</option>
-            </select>
+          <div class="tempo-calc-top">
+            <label class="inline-field">
+              <span>Target BPM</span>
+              <input
+                type="number"
+                min="45"
+                max="260"
+                step="1"
+                placeholder="120"
+                class="ui-field field-sm"
+                data-pb-bpm
+              />
+            </label>
+            <button type="button" class="btn btn-sm" data-pb-tap title="Tap repeatedly to set target BPM">
+              Tap Tempo
+            </button>
+            <label class="inline-field daw-group-right">
+              <span>Beats/Bar</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value="4"
+                class="ui-field field-xs"
+                data-pb-beats-per-bar
+              />
+            </label>
+          </div>
+
+          <div class="tempo-filters">
+            <span class="toolbar-label">Require</span>
+            <label class="inline-check">
+              <input type="checkbox" data-pb-req="eighth" />
+              <span>1/8</span>
+            </label>
+            <label class="inline-check">
+              <input type="checkbox" data-pb-req="sixteenth" />
+              <span>1/16</span>
+            </label>
+            <label class="inline-check">
+              <input type="checkbox" data-pb-req="thirtysecond" />
+              <span>1/32</span>
+            </label>
+            <label class="inline-check">
+              <input type="checkbox" data-pb-req="dotted" />
+              <span>Dotted</span>
+            </label>
+            <label class="inline-check">
+              <input type="checkbox" data-pb-req="triplets" />
+              <span>Triplets</span>
+            </label>
+          </div>
+
+          <div class="ui-surface ui-surface-inset tempo-match-list" data-pb-match-list></div>
+
+          <div class="tempo-quick-tables">
+            <span class="toolbar-label">Table</span>
+            <button type="button" class="btn btn-xs" data-pb-table-btn="0">T0 ($F9)</button>
+            <button type="button" class="btn btn-xs" data-pb-table-btn="1">T1 ($FA)</button>
+            <button type="button" class="btn btn-xs" data-pb-table-btn="2">T2 ($FB)</button>
+            <button type="button" class="btn btn-xs" data-pb-table-btn="3">T3 ($FC)</button>
+            <button type="button" class="btn btn-xs" data-pb-table-btn="4">T4 ($FD)</button>
+            <button type="button" class="btn btn-xs" data-pb-table-btn="5">T5 ($FE)</button>
+          </div>
+
+          <div class="tempo-summary" data-pb-tempo-summary></div>
+
+          <label class="inline-check">
+            <input type="checkbox" data-pb-sync-bar />
+            <span data-pb-sync-bar-label>Also set Bar Length</span>
           </label>
         </div>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptySong, type StorageLike } from '../model/index.ts';
-import { SongStore } from './index.ts';
+import { SongStore, computeMovedChannelNotes } from './index.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -87,5 +87,34 @@ describe('SongStore', () => {
 
     expect(store.getSnapshot().song.barOffsetFrames).toBe(16);
     expect(store.getSnapshot().compiled).toBe(compiledBefore);
+  });
+
+  it('previews moving notes non-destructively and commits as a single undo step', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Drag Preview'),
+      persistToStorage: false,
+    });
+    const idA = store.insertNote('tri', 0, 16, 48);
+    const idB = store.insertNote('tri', 16, 16, 50);
+    const idC = store.insertNote('tri', 32, 16, 52);
+
+    const originalNotes = store.getSnapshot().song.tracks.tri.notes;
+
+    // Preview dragging note A right across note B to frame 16 (overwrites B in preview only)
+    const previewOverB = computeMovedChannelNotes(originalNotes, 'tri', new Set([idA]), 16, 0);
+    expect(previewOverB?.map((n) => n.id)).toEqual([idA, idC]);
+    // Original track still has B intact
+    expect(store.getSnapshot().song.tracks.tri.notes.map((n) => n.id)).toEqual([idA, idB, idC]);
+
+    // Continue dragging past B to frame 48 -> B reappears intact in preview
+    const previewPastB = computeMovedChannelNotes(originalNotes, 'tri', new Set([idA]), 48, 2);
+    expect(previewPastB?.map((n) => n.id)).toEqual([idB, idC, idA]);
+    expect(previewPastB?.[2]).toMatchObject({ id: idA, startFrame: 48, pitch: 50 });
+
+    // Commit final drop once -> single Undo restores exact original state with B untouched
+    store.moveNotes('tri', new Set([idA]), 48, 2);
+    expect(store.getSnapshot().song.tracks.tri.notes.map((n) => n.id)).toEqual([idB, idC, idA]);
+    expect(store.undo()).toBe(true);
+    expect(store.getSnapshot().song.tracks.tri.notes.map((n) => n.id)).toEqual([idA, idB, idC]);
   });
 });

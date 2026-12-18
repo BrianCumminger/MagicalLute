@@ -1,4 +1,4 @@
-﻿/* ==========================================================================
+/* ==========================================================================
    1. Design Tokens (edit once here to restyle the entire app)
    ========================================================================== */
 :root {
@@ -197,13 +197,66 @@ code {
   background: #13161f;
   border-color: #343b4e;
   color: var(--text-secondary);
-  padding: 0.22rem 0.45rem;
+  height: 29px;
+  min-width: 29px;
+  padding: 0 0.42rem;
   font-family: var(--font-mono);
   font-size: 0.77rem;
 }
 
 .btn-len:hover:not(:disabled) {
   background: #262c3d;
+}
+
+.btn-len-icon {
+  padding: 0 0.28rem;
+}
+
+.note-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.note-glyph,
+.note-dot,
+.note-triplet {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.note-glyph svg,
+.note-dot svg {
+  height: 22px;
+  width: auto;
+  display: block;
+}
+
+.note-icon.is-flagged .note-dot {
+  margin-left: -4.5px;
+}
+
+.note-triplet {
+  align-self: flex-end;
+  margin-bottom: 1.5px;
+  margin-left: 1px;
+}
+
+.note-triplet svg {
+  height: 9px;
+  width: auto;
+  display: block;
+}
+
+.note-icon.is-flagged .note-triplet {
+  margin-left: -3px;
+}
+
+.btn-len-mode {
+  font-family: var(--font-mono);
+  min-width: 1.65rem;
 }
 
 .btn-mode {
@@ -756,6 +809,10 @@ code {
   width: min(580px, 94vw);
 }
 
+.daw-dialog-tempo {
+  width: min(680px, 94vw);
+}
+
 .daw-dialog::backdrop {
   background: rgba(8, 10, 14, 0.72);
 }
@@ -901,4 +958,147 @@ code {
   font-family: var(--font-mono);
   font-size: 0.73rem;
   font-weight: 600;
+}
+
+/* Tempo BPM Best-Fit Calculator */
+.tempo-calc-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.tempo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.tempo-match-list {
+  max-height: 230px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.tempo-empty {
+  padding: 0.85rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.tempo-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.4rem;
+  border-bottom: 1px solid #1e2330;
+}
+
+.tempo-row:last-child {
+  border-bottom: none;
+}
+
+.tempo-row.is-active {
+  background: #1f2d4f;
+}
+
+.tempo-row-main {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  padding: 0.2rem 0.3rem;
+  font-size: 0.8rem;
+  text-align: left;
+}
+
+.tempo-code {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: #e6e8ef;
+  min-width: 66px;
+}
+
+.tempo-bpm {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: #9cc0ff;
+  min-width: 72px;
+}
+
+.tempo-beat {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  min-width: 58px;
+}
+
+.tempo-err {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  min-width: 48px;
+  text-align: right;
+}
+
+.tempo-err.is-good {
+  color: #5ee3a1;
+}
+
+.tempo-err.is-warn {
+  color: #f4c668;
+}
+
+.tempo-err.is-far {
+  color: #e07a85;
+}
+
+.tempo-subs {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 3px;
+}
+
+.sub-pill {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid transparent;
+}
+
+.sub-exact {
+  background: rgba(63, 212, 138, 0.16);
+  border-color: rgba(63, 212, 138, 0.45);
+  color: #9ef0c6;
+}
+
+.sub-approx {
+  background: rgba(244, 198, 104, 0.14);
+  border-color: rgba(244, 198, 104, 0.4);
+  color: #f7d78a;
+}
+
+.sub-missing {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #555e73;
+  text-decoration: line-through;
+}
+
+.tempo-preview-btn {
+  flex-shrink: 0;
+}
+
+.tempo-quick-tables {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.tempo-summary {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: #9cc0ff;
 }

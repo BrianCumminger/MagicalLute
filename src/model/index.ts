@@ -55,6 +55,19 @@ export {
 export { decompileTracks, type DecompileOptions } from './decompiler.ts';
 
 export {
+  FRAMES_PER_MINUTE,
+  classifyBarRelativeDuration,
+  evaluateTempoSubdivisions,
+  findTempoMatches,
+  type NoteValueKind,
+  type RelativeDurationLabel,
+  type SubdivisionStatus,
+  type TempoCandidate,
+  type TempoSearchOptions,
+  type TempoSubdivisions,
+} from './tempo-finder.ts';
+
+export {
   DEFAULT_STORAGE_KEY,
   SongParseError,
   clearSongFromLocalStorage,

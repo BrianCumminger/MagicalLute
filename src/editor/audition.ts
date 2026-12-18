@@ -16,6 +16,7 @@ export class NoteAuditioner {
   private readonly apu: ApuSynth;
   private stopTimer: number | null = null;
   private envInterval: number | null = null;
+  private readonly clickTimers: number[] = [];
 
   constructor(apu: ApuSynth) {
     this.apu = apu;
@@ -130,6 +131,49 @@ export class NoteAuditioner {
     }, frameMs);
   }
 
+  /**
+   * Plays a crisp 4-beat NES pulse metronome click at `beatFrames` spacing so the user
+   * can feel a tempo match before applying it.
+   */
+  async playMetronomePreview(beatFrames: number, beats = 4): Promise<void> {
+    this.clearTimers();
+    await this.apu.ensureStarted();
+
+    const beatMs = (Math.max(2, beatFrames) / NTSC_FRAME_RATE) * 1000;
+    const clickMs = Math.min(45, Math.max(18, beatMs * 0.25));
+
+    this.apu.silenceAll();
+    this.apu.setChannelGain('sq1', 1.0);
+
+    for (let b = 0; b < beats; b++) {
+      const startDelay = Math.round(b * beatMs);
+      // Beat 1 accented (C6 = $006B), remaining beats lower (G5 = $008F)
+      const timer = b === 0 ? 0x006b : 0x008f;
+      const vol = b === 0 ? 0x0c : 0x08;
+
+      const onId = window.setTimeout(() => {
+        this.apu.writeRegisters([
+          { addr: 0x4015, value: 0x01 },
+          { addr: 0x4000, value: 0x70 | vol },
+          { addr: 0x4001, value: 0x7f },
+          { addr: 0x4002, value: timer & 0xff },
+          { addr: 0x4003, value: (timer >> 8) & 0x07 },
+        ]);
+      }, startDelay);
+      this.clickTimers.push(onId);
+
+      const offId = window.setTimeout(() => {
+        this.apu.writeRegister(0x4000, 0x70);
+      }, startDelay + Math.round(clickMs));
+      this.clickTimers.push(offId);
+    }
+
+    this.stopTimer = window.setTimeout(() => {
+      this.stopTimer = null;
+      this.apu.silenceAll();
+    }, Math.round(beats * beatMs) + 30);
+  }
+
   stop(): void {
     this.clearTimers();
     this.apu.silenceAll();
@@ -143,6 +187,9 @@ export class NoteAuditioner {
     if (this.envInterval !== null) {
       window.clearInterval(this.envInterval);
       this.envInterval = null;
+    }
+    while (this.clickTimers.length > 0) {
+      window.clearTimeout(this.clickTimers.pop());
     }
   }
 }

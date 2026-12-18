@@ -288,14 +288,12 @@ export class SongStore {
   }
 
   resizeNote(channel: ChannelId, id: string, newDurationFrames: number): void {
-    const dur = Math.max(1, Math.floor(newDurationFrames));
-    const notes = this.song.tracks[channel].notes;
-    const target = notes.find((n) => n.id === id);
-    if (!target || target.durationFrames === dur) return;
-
-    const updated: SongNote = { ...target, durationFrames: dur };
-    const others = notes.filter((n) => n.id !== id);
-    const merged = mergeMonophonicNotes(others, [updated]);
+    const merged = computeResizedChannelNotes(
+      this.song.tracks[channel].notes,
+      id,
+      newDurationFrames,
+    );
+    if (!merged) return;
     this.commit(withChannelNotes(this.song, channel, merged), true);
   }
 
@@ -305,31 +303,14 @@ export class SongStore {
     deltaFrames: number,
     deltaPitch: number,
   ): void {
-    if (ids.size === 0 || (deltaFrames === 0 && deltaPitch === 0)) return;
-    const notes = this.song.tracks[channel].notes;
-    const selected = notes.filter((n) => ids.has(n.id));
-    if (selected.length === 0) return;
-
-    const range = CHANNEL_PITCH_RANGE[channel];
-
-    // Clamp deltas so no note in the selection leaves [0, ∞) or channel pitch range.
-    let clampedDf = Math.round(deltaFrames);
-    let clampedDp = Math.round(deltaPitch);
-    for (const n of selected) {
-      if (n.startFrame + clampedDf < 0) clampedDf = -n.startFrame;
-      if (n.pitch + clampedDp < range.min) clampedDp = range.min - n.pitch;
-      if (n.pitch + clampedDp > range.max) clampedDp = range.max - n.pitch;
-    }
-
-    if (clampedDf === 0 && clampedDp === 0) return;
-
-    const moved = selected.map((n) => ({
-      ...n,
-      startFrame: n.startFrame + clampedDf,
-      pitch: n.pitch + clampedDp,
-    }));
-    const stationary = notes.filter((n) => !ids.has(n.id));
-    const merged = mergeMonophonicNotes(stationary, moved);
+    const merged = computeMovedChannelNotes(
+      this.song.tracks[channel].notes,
+      channel,
+      ids,
+      deltaFrames,
+      deltaPitch,
+    );
+    if (!merged) return;
     this.commit(withChannelNotes(this.song, channel, merged), true);
   }
 
@@ -410,10 +391,66 @@ function withChannelNotes(song: Song, channel: ChannelId, notes: readonly SongNo
 }
 
 /**
+ * Pure preview/transform for moving `ids` by `(deltaFrames, deltaPitch)` on `channel`,
+ * clamping to channel bounds and applying FF1 monophonic overlap rules.
+ * Returns null if the clamped delta is (0, 0) or no selected notes exist.
+ */
+export function computeMovedChannelNotes(
+  notes: readonly SongNote[],
+  channel: ChannelId,
+  ids: ReadonlySet<string>,
+  deltaFrames: number,
+  deltaPitch: number,
+): SongNote[] | null {
+  if (ids.size === 0 || (deltaFrames === 0 && deltaPitch === 0)) return null;
+  const selected = notes.filter((n) => ids.has(n.id));
+  if (selected.length === 0) return null;
+
+  const range = CHANNEL_PITCH_RANGE[channel];
+
+  // Clamp deltas so no note in the selection leaves [0, ∞) or channel pitch range.
+  let clampedDf = Math.round(deltaFrames);
+  let clampedDp = Math.round(deltaPitch);
+  for (const n of selected) {
+    if (n.startFrame + clampedDf < 0) clampedDf = -n.startFrame;
+    if (n.pitch + clampedDp < range.min) clampedDp = range.min - n.pitch;
+    if (n.pitch + clampedDp > range.max) clampedDp = range.max - n.pitch;
+  }
+
+  if (clampedDf === 0 && clampedDp === 0) return null;
+
+  const moved = selected.map((n) => ({
+    ...n,
+    startFrame: n.startFrame + clampedDf,
+    pitch: n.pitch + clampedDp,
+  }));
+  const stationary = notes.filter((n) => !ids.has(n.id));
+  return mergeMonophonicNotes(stationary, moved);
+}
+
+/**
+ * Pure preview/transform for resizing note `id` to `newDurationFrames`,
+ * applying FF1 monophonic overlap rules. Returns null if unchanged.
+ */
+export function computeResizedChannelNotes(
+  notes: readonly SongNote[],
+  id: string,
+  newDurationFrames: number,
+): SongNote[] | null {
+  const dur = Math.max(1, Math.floor(newDurationFrames));
+  const target = notes.find((n) => n.id === id);
+  if (!target || target.durationFrames === dur) return null;
+
+  const updated: SongNote = { ...target, durationFrames: dur };
+  const others = notes.filter((n) => n.id !== id);
+  return mergeMonophonicNotes(others, [updated]);
+}
+
+/**
  * Merges incoming notes into existing monophonic notes on a single channel,
  * trimming or removing any existing notes overlapped by incoming notes.
  */
-function mergeMonophonicNotes(
+export function mergeMonophonicNotes(
   existing: readonly SongNote[],
   incoming: readonly SongNote[],
 ): SongNote[] {

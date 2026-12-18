@@ -68,6 +68,7 @@ export function deserializeSong(json: string): Song {
   const sq1Raw = isRecord(raw.tracks.sq1) ? raw.tracks.sq1 : {};
   const sq2Raw = isRecord(raw.tracks.sq2) ? raw.tracks.sq2 : {};
   const triRaw = isRecord(raw.tracks.tri) ? raw.tracks.tri : {};
+  const seenNoteIds = new Set<string>();
 
   return {
     version: SONG_SCHEMA_VERSION,
@@ -81,15 +82,15 @@ export function deserializeSong(json: string): Song {
     loop,
     tracks: {
       sq1: {
-        notes: parseNotes(sq1Raw.notes, 'sq1'),
+        notes: parseNotes(sq1Raw.notes, 'sq1', seenNoteIds),
         envelopeEvents: parseEnvelopeEvents(sq1Raw.envelopeEvents, 'sq1'),
       },
       sq2: {
-        notes: parseNotes(sq2Raw.notes, 'sq2'),
+        notes: parseNotes(sq2Raw.notes, 'sq2', seenNoteIds),
         envelopeEvents: parseEnvelopeEvents(sq2Raw.envelopeEvents, 'sq2'),
       },
       tri: {
-        notes: parseNotes(triRaw.notes, 'tri'),
+        notes: parseNotes(triRaw.notes, 'tri', seenNoteIds),
       },
     },
   };
@@ -230,12 +231,17 @@ function parseFiniteLoops(raw: unknown): FiniteLoop[] {
   }
 
   const loops: FiniteLoop[] = [];
+  const seenLoopIds = new Set<string>();
   for (const item of raw) {
     if (!isRecord(item)) {
       throw new SongParseError('Each finite loop must be an object.');
     }
     const { startFrame, endFrame, repeatCount } = item;
-    const id = typeof item.id === 'string' && item.id.length > 0 ? item.id : createLoopId();
+    let id = typeof item.id === 'string' && item.id.length > 0 ? item.id : createLoopId();
+    while (seenLoopIds.has(id)) {
+      id = createLoopId();
+    }
+    seenLoopIds.add(id);
     if (
       typeof startFrame !== 'number' ||
       !Number.isInteger(startFrame) ||
@@ -280,7 +286,7 @@ function parseLoop(raw: unknown): SongLoop | null {
   return { startFrame, endFrame };
 }
 
-function parseNotes(raw: unknown, channel: ChannelId): SongNote[] {
+function parseNotes(raw: unknown, channel: ChannelId, seenIds: Set<string>): SongNote[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     throw new SongParseError(`"${channel}.notes" must be an array.`);
@@ -294,7 +300,11 @@ function parseNotes(raw: unknown, channel: ChannelId): SongNote[] {
     const startFrame = item.startFrame;
     const durationFrames = item.durationFrames;
     const pitch = item.pitch;
-    const id = typeof item.id === 'string' && item.id.length > 0 ? item.id : createNoteId();
+    let id = typeof item.id === 'string' && item.id.length > 0 ? item.id : createNoteId();
+    while (seenIds.has(id)) {
+      id = createNoteId();
+    }
+    seenIds.add(id);
 
     if (typeof startFrame !== 'number' || !Number.isInteger(startFrame) || startFrame < 0) {
       throw new SongParseError(`Note "startFrame" in "${channel}" must be a non-negative integer.`);

@@ -5,6 +5,7 @@ import {
   SongCompileError,
   SongParseError,
   canEncodeDuration,
+  classifyBarRelativeDuration,
   clearSongFromLocalStorage,
   compileSong,
   createEmptySong,
@@ -13,6 +14,7 @@ import {
   deserializeSong,
   engineFrameToTimelineFrame,
   ff1ToPitch,
+  findTempoMatches,
   formatPitchName,
   getSortedTempoDurations,
   getTempoDurations,
@@ -324,5 +326,83 @@ describe('JSON & localStorage persistence', () => {
     const storage = createMemoryStorage();
     storage.setItem('test-key', '{corrupted');
     expect(loadSongFromLocalStorage('test-key', storage)).toBeNull();
+  });
+});
+
+describe('BPM tempo finder & bar-relative note labels', () => {
+  it('ranks closest FF1 tempo table + beat matches and scores subdivision coverage accurately', () => {
+    // 150 BPM: Tempo 2 ($FB) with beat=24f (150.25 BPM) has ALL subdivisions exact (1/2,1/4,1/8,1/16,dot,triplets)
+    const matches150 = findTempoMatches({ targetBpm: 150, beatsPerBar: 4 });
+    expect(matches150.length).toBeGreaterThan(0);
+    expect(matches150[0].tempoIndex).toBe(2); // $FB wins tie-break over $F9/$FE on exact subdivisions
+    expect(matches150[0].beatFrames).toBe(24);
+    expect(matches150[0].barFrames).toBe(96);
+    expect(Math.abs(matches150[0].errorPercent)).toBeLessThan(0.3);
+    expect(matches150[0].subdivisions).toEqual({
+      half: 'exact',
+      quarter: 'exact',
+      eighth: 'exact',
+      sixteenth: 'exact',
+      thirtysecond: 'exact',
+      dotted: 'exact',
+      triplets: 'exact',
+    });
+
+    // Filtering for 1/32 excludes entries lacking an exact beat/8 frame duration
+    const thirtySecondMatches = findTempoMatches({
+      targetBpm: 150,
+      requireThirtysecond: true,
+    });
+    expect(thirtySecondMatches.length).toBeGreaterThan(0);
+    expect(thirtySecondMatches.every((m) => m.subdivisions.thirtysecond === 'exact')).toBe(true);
+
+    // Filtering for triplets + 1/16 excludes Tempo 0 ($F9) which has no triplets
+    const tripletMatches = findTempoMatches({
+      targetBpm: 150,
+      requireSixteenth: true,
+      requireTriplets: true,
+    });
+    expect(tripletMatches.every((m) => m.tempoIndex !== 0)).toBe(true);
+  });
+
+  it('classifies frame durations relative to barFrames into musical note values or falls back to frames', () => {
+    // barFrames = 96 (e.g. $FB @ 150 BPM, beat=24f)
+    expect(classifyBarRelativeDuration(96, 96)).toMatchObject({ kind: 'whole', text: '1' });
+    expect(classifyBarRelativeDuration(72, 96)).toMatchObject({ kind: 'dotted-half', text: '1/2.' });
+    expect(classifyBarRelativeDuration(48, 96)).toMatchObject({ kind: 'half', text: '1/2' });
+    expect(classifyBarRelativeDuration(36, 96)).toMatchObject({ kind: 'dotted-quarter', text: '1/4.' });
+    expect(classifyBarRelativeDuration(24, 96)).toMatchObject({ kind: 'quarter', text: '1/4' });
+    expect(classifyBarRelativeDuration(16, 96)).toMatchObject({ kind: 'triplet-quarter', text: '1/4T' });
+    expect(classifyBarRelativeDuration(12, 96)).toMatchObject({ kind: 'eighth', text: '1/8' });
+    expect(classifyBarRelativeDuration(8, 96)).toMatchObject({ kind: 'triplet-eighth', text: '1/8T' });
+    expect(classifyBarRelativeDuration(6, 96)).toMatchObject({ kind: 'sixteenth', text: '1/16' });
+    // Non-standard fraction falls back to frames
+    expect(classifyBarRelativeDuration(11, 64)).toMatchObject({ kind: 'frames', text: '11f' });
+  });
+
+  it('deduplicates collided note and finite-loop IDs when deserializing a saved song', () => {
+    const song = createEmptySong();
+    const withDupes = {
+      ...song,
+      finiteLoops: [
+        { id: 'fl_1', startFrame: 0, endFrame: 64, repeatCount: 1 },
+        { id: 'fl_1', startFrame: 64, endFrame: 128, repeatCount: 2 },
+      ],
+      tracks: {
+        ...song.tracks,
+        tri: {
+          notes: [
+            { id: 'n_1', startFrame: 0, durationFrames: 16, pitch: 48 },
+            { id: 'n_1', startFrame: 32, durationFrames: 16, pitch: 50 },
+            { id: 'n_1', startFrame: 64, durationFrames: 16, pitch: 52 },
+          ],
+        },
+      },
+    };
+    const loaded = deserializeSong(JSON.stringify(withDupes));
+    const noteIds = loaded.tracks.tri.notes.map((n) => n.id);
+    expect(new Set(noteIds).size).toBe(3);
+    const loopIds = loaded.finiteLoops.map((l) => l.id);
+    expect(new Set(loopIds).size).toBe(2);
   });
 });
