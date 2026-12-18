@@ -117,4 +117,30 @@ describe('SongStore', () => {
     expect(store.undo()).toBe(true);
     expect(store.getSnapshot().song.tracks.tri.notes.map((n) => n.id)).toEqual([idA, idB, idC]);
   });
+
+  it('swaps all notes and envelope events between Sq1 and Sq2 as a single undoable action', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Swap Test'),
+      persistToStorage: false,
+    });
+    const sq1Note = store.insertNote('sq1', 0, 16, 60);
+    const sq2Note = store.insertNote('sq2', 16, 16, 67);
+    store.setEnvelopeEvent('sq1', 0, 'pattern', 5);
+    store.setEnvelopeEvent('sq1', 16, 'speed', 3);
+    store.setEnvelopeEvent('sq2', 0, 'pattern', 11);
+
+    store.swapSquareChannels();
+
+    const swapped = store.getSnapshot().song.tracks;
+    expect(swapped.sq1.notes.map((n) => n.id)).toEqual([sq2Note]);
+    expect(swapped.sq2.notes.map((n) => n.id)).toEqual([sq1Note]);
+    expect(swapped.sq1.envelopeEvents.find((e) => e.frame === 0 && e.kind === 'pattern')?.value).toBe(11);
+    expect(swapped.sq2.envelopeEvents.find((e) => e.frame === 0 && e.kind === 'pattern')?.value).toBe(5);
+    expect(swapped.sq2.envelopeEvents.find((e) => e.frame === 16 && e.kind === 'speed')?.value).toBe(3);
+
+    expect(store.undo()).toBe(true);
+    const restored = store.getSnapshot().song.tracks;
+    expect(restored.sq1.notes.map((n) => n.id)).toEqual([sq1Note]);
+    expect(restored.sq2.notes.map((n) => n.id)).toEqual([sq2Note]);
+  });
 });

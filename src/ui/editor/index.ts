@@ -1,9 +1,12 @@
+import beginningIconSvg from '../../assets/icons/beginning.svg?raw';
+import endIconSvg from '../../assets/icons/end.svg?raw';
 import eraseIconSvg from '../../assets/icons/erase.svg?raw';
 import insertIconSvg from '../../assets/icons/insert.svg?raw';
+import nextIconSvg from '../../assets/icons/next.svg?raw';
 import playIconSvg from '../../assets/icons/play.svg?raw';
+import previousIconSvg from '../../assets/icons/previous.svg?raw';
 import redoIconSvg from '../../assets/icons/redo.svg?raw';
 import selectIconSvg from '../../assets/icons/select.svg?raw';
-import stopIconSvg from '../../assets/icons/stop.svg?raw';
 import undoIconSvg from '../../assets/icons/undo.svg?raw';
 import type { ApuSynth } from '../../apu/index.ts';
 import {
@@ -24,6 +27,7 @@ import {
   parseHexBytes,
 } from '../../memory/index.ts';
 import {
+  CHANNEL_PITCH_RANGE,
   classifyBarRelativeDuration,
   compileSong,
   createEmptySong,
@@ -146,6 +150,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const jsonFileInput = container.querySelector<HTMLInputElement>('[data-json-file-input]')!;
   const openImportHexBtn = container.querySelector<HTMLButtonElement>('[data-action="open-import-hex"]')!;
   const openExportHexBtn = container.querySelector<HTMLButtonElement>('[data-action="open-export-hex"]')!;
+  const utilitiesDropdown = container.querySelector<HTMLElement>('[data-utilities-dropdown]')!;
+  const utilitiesBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-utilities-menu"]')!;
+  const utilitiesMenu = container.querySelector<HTMLElement>('[data-utilities-menu]')!;
+  const utilityActionBtns = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[data-utility-action]'),
+  );
 
   const undoBtn = container.querySelector<HTMLButtonElement>('[data-action="undo"]')!;
   const redoBtn = container.querySelector<HTMLButtonElement>('[data-action="redo"]')!;
@@ -174,8 +184,11 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     mountTemplate(btn, toolIconMap[tool]);
   }
 
+  const seekStartBtn = container.querySelector<HTMLButtonElement>('[data-action="seek-start"]')!;
+  const prevBarBtn = container.querySelector<HTMLButtonElement>('[data-action="prev-bar"]')!;
   const togglePlayBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-play"]')!;
-  const stopPlayBtn = container.querySelector<HTMLButtonElement>('[data-action="stop-play"]')!;
+  const nextBarBtn = container.querySelector<HTMLButtonElement>('[data-action="next-bar"]')!;
+  const seekEndBtn = container.querySelector<HTMLButtonElement>('[data-action="seek-end"]')!;
   const playheadReadout = container.querySelector<HTMLElement>('[data-playhead-readout]')!;
   const speedSelect = container.querySelector<HTMLSelectElement>('[data-speed-select]')!;
   const returnOnPauseCheck = container.querySelector<HTMLInputElement>('[data-return-on-pause]')!;
@@ -202,11 +215,14 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     container.querySelectorAll<HTMLButtonElement>('[data-insert-event]'),
   );
 
-  // Mount SVG icons for Undo / Redo and Play / Stop buttons
+  // Mount SVG icons for Undo / Redo and Transport controls
   mountTemplate(undoBtn, undoIconSvg);
   mountTemplate(redoBtn, redoIconSvg);
+  mountTemplate(seekStartBtn, beginningIconSvg);
+  mountTemplate(prevBarBtn, previousIconSvg);
   mountTemplate(togglePlayBtn, playIconSvg);
-  mountTemplate(stopPlayBtn, stopIconSvg);
+  mountTemplate(nextBarBtn, nextIconSvg);
+  mountTemplate(seekEndBtn, endIconSvg);
 
   const eventsCanvas = container.querySelector<HTMLCanvasElement>('[data-events-canvas]')!;
   const keyboardCanvas = container.querySelector<HTMLCanvasElement>('[data-keyboard-canvas]')!;
@@ -428,7 +444,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       hoveredEraseNoteId,
       hoverInsert,
       marquee,
-      hoveredKeyPitch,
+      hoveredKeyPitch: drag.kind === 'insert-drag' ? drag.pitch : hoveredKeyPitch,
       activeChannelNotesOverride: computeDragPreviewNotes(song),
     };
   }
@@ -827,6 +843,32 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     });
   });
 
+  function setUtilitiesMenuOpen(open: boolean): void {
+    utilitiesMenu.hidden = !open;
+    utilitiesDropdown.classList.toggle('is-open', open);
+    utilitiesBtn.setAttribute('aria-expanded', String(open));
+  }
+
+  utilitiesBtn.addEventListener('click', () => {
+    setUtilitiesMenuOpen(Boolean(utilitiesMenu.hidden));
+  });
+
+  for (const btn of utilityActionBtns) {
+    btn.addEventListener('click', () => {
+      const action = btn.dataset.utilityAction;
+      setUtilitiesMenuOpen(false);
+      if (action === 'swap-sq1-sq2') {
+        store.swapSquareChannels();
+      }
+    });
+  }
+
+  function onDocumentMouseDown(e: MouseEvent): void {
+    if (!utilitiesMenu.hidden && !utilitiesDropdown.contains(e.target as Node | null)) {
+      setUtilitiesMenuOpen(false);
+    }
+  }
+
   undoBtn.addEventListener('click', () => store.undo());
   redoBtn.addEventListener('click', () => store.redo());
 
@@ -845,17 +887,53 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (Number.isFinite(val)) store.setBarOffsetFrames(val);
   });
 
-  zoomSlider.addEventListener('input', () => {
-    pxPerFrame = Number(zoomSlider.value);
+  const MIN_ZOOM_PX = 0.45;
+  const MAX_ZOOM_PX = 14;
+  const ZOOM_STEP_LEVELS = [0.45, 0.65, 0.9, 1.25, 1.75, 2.5, 3.5, 4.5, 6, 8, 10.5, 14] as const;
+
+  function applyZoom(nextPxPerFrame: number, mouseAnchorX?: number): void {
+    const clampedPx = Math.max(MIN_ZOOM_PX, Math.min(MAX_ZOOM_PX, nextPxPerFrame));
+    const viewW = rollWrap.clientWidth || 600;
+    const prevPlayheadX = frameToX(playheadFrame, scrollX, pxPerFrame);
+
+    if (mouseAnchorX !== undefined) {
+      const frameUnderMouse = xToFrame(mouseAnchorX, scrollX, pxPerFrame);
+      pxPerFrame = clampedPx;
+      scrollX = Math.max(0, frameUnderMouse * pxPerFrame - mouseAnchorX);
+
+      // Keep playhead within the resulting viewport if mouse-anchored zoom would push it out
+      const newPlayheadX = frameToX(playheadFrame, scrollX, pxPerFrame);
+      if (newPlayheadX < 24) {
+        scrollX = Math.max(0, playheadFrame * pxPerFrame - 24);
+      } else if (newPlayheadX > viewW - 24) {
+        scrollX = Math.max(0, playheadFrame * pxPerFrame - (viewW - 24));
+      }
+    } else {
+      // Anchor zoom on the playhead's current on-screen X (or ~35% from left if it was offscreen)
+      const anchorX =
+        prevPlayheadX >= 24 && prevPlayheadX <= viewW - 24 ? prevPlayheadX : viewW * 0.35;
+      pxPerFrame = clampedPx;
+      scrollX = Math.max(0, playheadFrame * pxPerFrame - anchorX);
+    }
+
+    zoomSlider.value = String(pxPerFrame);
     redrawAll();
+  }
+
+  zoomSlider.addEventListener('input', () => {
+    applyZoom(Number(zoomSlider.value));
   });
 
   for (const btn of zoomStepBtns) {
     btn.addEventListener('click', () => {
-      const delta = Number(btn.dataset.zoomStep) * 1.0;
-      pxPerFrame = Math.max(1.5, Math.min(14, pxPerFrame + delta));
-      zoomSlider.value = String(pxPerFrame);
-      redrawAll();
+      const dir = Number(btn.dataset.zoomStep);
+      if (dir < 0) {
+        const lower = [...ZOOM_STEP_LEVELS].reverse().find((lvl) => lvl < pxPerFrame - 0.02);
+        applyZoom(lower ?? MIN_ZOOM_PX);
+      } else {
+        const higher = ZOOM_STEP_LEVELS.find((lvl) => lvl > pxPerFrame + 0.02);
+        applyZoom(higher ?? MAX_ZOOM_PX);
+      }
     });
   }
 
@@ -894,7 +972,73 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     });
   });
 
+  function getSongEndFrame(song: Song): number {
+    let maxEnd = song.loop ? song.loop.endFrame : 0;
+    for (const fl of song.finiteLoops) {
+      if (fl.endFrame > maxEnd) maxEnd = fl.endFrame;
+    }
+    for (const ch of CHANNELS) {
+      for (const n of song.tracks[ch].notes) {
+        const end = n.startFrame + n.durationFrames;
+        if (end > maxEnd) maxEnd = end;
+      }
+    }
+    return maxEnd;
+  }
+
+  function seekPlayheadAndKeepInView(targetFrame: number, alignFraction?: number): void {
+    const song = getSong();
+    const clamped = Math.max(0, Math.round(targetFrame));
+    const viewW = rollWrap.clientWidth || 600;
+    const nextPx = frameToX(clamped, scrollX, pxPerFrame);
+
+    if (alignFraction !== undefined) {
+      scrollX = Math.max(0, clamped * pxPerFrame - viewW * alignFraction);
+    } else if (nextPx < 20) {
+      scrollX = Math.max(0, clamped * pxPerFrame - 20);
+    } else if (nextPx > viewW - 20) {
+      scrollX = Math.max(0, clamped * pxPerFrame - (viewW - 20));
+    }
+
+    playAnchorTimelineFrame = clamped;
+    playAnchorScrollX = scrollX;
+    transport.seekToFrame(timelineFrameToEngineFrame(clamped, song.finiteLoops));
+  }
+
+  function stepPlayheadByBar(direction: -1 | 1): void {
+    const song = getSong();
+    const bar = song.barFrames;
+    let nextFrame: number;
+
+    if (!Number.isFinite(bar) || bar <= 0) {
+      nextFrame = Math.max(0, playheadFrame + direction);
+    } else {
+      const off = Math.max(0, song.barOffsetFrames);
+      if (direction > 0) {
+        nextFrame =
+          playheadFrame < off
+            ? off
+            : off + (Math.floor((playheadFrame - off) / bar) + 1) * bar;
+      } else if (playheadFrame <= off) {
+        nextFrame = 0;
+      } else {
+        nextFrame = off + (Math.ceil((playheadFrame - off) / bar) - 1) * bar;
+      }
+    }
+
+    seekPlayheadAndKeepInView(nextFrame);
+  }
+
   // Compact Transport
+  seekStartBtn.addEventListener('click', () => {
+    auditioner.stop();
+    seekPlayheadAndKeepInView(0, 0);
+  });
+
+  prevBarBtn.addEventListener('click', () => {
+    stepPlayheadByBar(-1);
+  });
+
   togglePlayBtn.addEventListener('click', () => {
     auditioner.stop();
     if (transport.getState().status === 'playing') {
@@ -920,11 +1064,14 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   });
 
-  stopPlayBtn.addEventListener('click', () => {
+  nextBarBtn.addEventListener('click', () => {
+    stepPlayheadByBar(1);
+  });
+
+  seekEndBtn.addEventListener('click', () => {
     auditioner.stop();
-    playAnchorTimelineFrame = 0;
-    playAnchorScrollX = 0;
-    transport.stop();
+    const endFrame = getSongEndFrame(getSong());
+    seekPlayheadAndKeepInView(endFrame, endFrame === 0 ? 0 : 0.75);
   });
 
   speedSelect.addEventListener('change', () => {
@@ -1082,14 +1229,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   rollCanvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     if (e.ctrlKey || e.metaKey) {
-      // Zoom horizontally anchored around mouse cursor
+      // Zoom horizontally anchored around mouse cursor while keeping the playhead in view
       const rect = rollCanvas.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
-      const frameUnderMouse = xToFrame(mouseX, scrollX, pxPerFrame);
       const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-      pxPerFrame = Math.max(1.5, Math.min(14, pxPerFrame * factor));
-      zoomSlider.value = String(pxPerFrame);
-      scrollX = Math.max(0, frameUnderMouse * pxPerFrame - mouseX);
+      applyZoom(pxPerFrame * factor, mouseX);
+      return;
     } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
       const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       scrollX += delta;
@@ -1194,6 +1339,11 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (hit) {
       selectedNoteIds = new Set([hit.note.id]);
       barFromSelBtn.disabled = false;
+      selectedDuration = snapToValidDuration(hit.note.durationFrames, getActiveTempo());
+      rebuildLengthButtons();
+      if (isPitchInRange(activeChannel, hit.note.pitch)) {
+        void auditioner.play(activeChannel, hit.note.pitch, 260);
+      }
       if (hit.onRightEdge) {
         drag = {
           kind: 'resize-note',
@@ -1276,15 +1426,48 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       return;
     }
 
-    if (drag.kind === 'insert-drag' || drag.kind === 'resize-note') {
-      if (drag.kind === 'insert-drag' && !drag.hasDragged) {
-        // Require a deliberate horizontal drag (>= 6px) before resizing a freshly inserted note,
-        // preventing window-focus synthetic mousemove events or tiny click jitter from shrinking it.
-        if (Math.abs(e.clientX - drag.startClientX) < 6) {
-          return;
+    if (drag.kind === 'insert-drag') {
+      const range = CHANNEL_PITCH_RANGE[activeChannel];
+      const nextPitch = Math.max(range.min, Math.min(range.max, pitch));
+      let nextDrag = drag;
+      let changed = false;
+
+      if (nextPitch !== nextDrag.pitch) {
+        nextDrag = { ...nextDrag, pitch: nextPitch };
+        changed = true;
+        cursorReadout.textContent = `${formatPitchName(nextPitch)} | Frame ${nextDrag.startFrame} (${(nextDrag.startFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
+        if (transport.getState().status !== 'playing') {
+          void auditioner.play(activeChannel, nextPitch, 140);
         }
-        drag = { ...drag, hasDragged: true };
       }
+
+      // Require a deliberate horizontal drag (>= 6px) before resizing a freshly inserted note,
+      // preventing window-focus synthetic mousemove events or vertical pitch dragging from shrinking it.
+      if (!nextDrag.hasDragged && Math.abs(e.clientX - nextDrag.startClientX) >= 6) {
+        nextDrag = { ...nextDrag, hasDragged: true };
+      }
+
+      if (nextDrag.hasDragged) {
+        const song = getSong();
+        const tempo = getTempoAtFrame(song.tempoEvents, nextDrag.startFrame);
+        const rawDur = Math.max(1, rawFrame - nextDrag.startFrame);
+        const snappedDur = snapToValidDuration(rawDur, tempo);
+        if (snappedDur !== nextDrag.previewDuration) {
+          nextDrag = { ...nextDrag, previewDuration: snappedDur };
+          selectedDuration = snappedDur;
+          rebuildLengthButtons();
+          changed = true;
+        }
+      }
+
+      drag = nextDrag;
+      if (changed) {
+        redrawAll();
+      }
+      return;
+    }
+
+    if (drag.kind === 'resize-note') {
       const song = getSong();
       const tempo = getTempoAtFrame(song.tempoEvents, drag.startFrame);
       const rawDur = Math.max(1, rawFrame - drag.startFrame);
@@ -1475,6 +1658,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       return;
     }
 
+    if (e.key === 'Escape' && !utilitiesMenu.hidden) {
+      e.preventDefault();
+      setUtilitiesMenuOpen(false);
+      return;
+    }
+
     if (e.key === 'Escape' && (drag.kind !== 'none' || marquee !== null)) {
       e.preventDefault();
       if (drag.kind === 'insert-drag') {
@@ -1499,40 +1688,26 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       return;
     }
 
+    if (e.key === 'Home') {
+      e.preventDefault();
+      seekPlayheadAndKeepInView(0, 0);
+      return;
+    }
+    if (e.key === 'End') {
+      e.preventDefault();
+      const endFrame = getSongEndFrame(getSong());
+      seekPlayheadAndKeepInView(endFrame, endFrame === 0 ? 0 : 0.75);
+      return;
+    }
+
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
-      const song = getSong();
-      let nextFrame: number;
-
+      const dir: -1 | 1 = e.key === 'ArrowRight' ? 1 : -1;
       if (e.ctrlKey || e.metaKey) {
-        const bar = Math.max(1, song.barFrames);
-        const off = Math.max(0, song.barOffsetFrames);
-        if (e.key === 'ArrowRight') {
-          nextFrame =
-            playheadFrame < off
-              ? off
-              : off + (Math.floor((playheadFrame - off) / bar) + 1) * bar;
-        } else if (playheadFrame <= off) {
-          nextFrame = 0;
-        } else {
-          nextFrame = off + (Math.ceil((playheadFrame - off) / bar) - 1) * bar;
-        }
+        stepPlayheadByBar(dir);
       } else {
-        nextFrame = Math.max(0, playheadFrame + (e.key === 'ArrowRight' ? 1 : -1));
+        seekPlayheadAndKeepInView(playheadFrame + dir);
       }
-
-      // Keep playhead in view if stepping moves it past the viewport edges
-      const viewW = rollWrap.clientWidth || 600;
-      const nextPx = frameToX(nextFrame, scrollX, pxPerFrame);
-      if (nextPx < 20) {
-        scrollX = Math.max(0, nextFrame * pxPerFrame - 20);
-      } else if (nextPx > viewW - 20) {
-        scrollX = Math.max(0, nextFrame * pxPerFrame - (viewW - 20));
-      }
-
-      playAnchorTimelineFrame = nextFrame;
-      playAnchorScrollX = scrollX;
-      transport.seekToFrame(timelineFrameToEngineFrame(nextFrame, song.finiteLoops));
       return;
     }
 
@@ -1595,6 +1770,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   }
 
+  window.addEventListener('mousedown', onDocumentMouseDown);
   window.addEventListener('mousemove', onWindowMouseMove);
   window.addEventListener('mouseup', onWindowMouseUp);
   window.addEventListener('blur', onWindowBlur);
@@ -1616,6 +1792,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     unsubStore();
     unsubTransport();
     resizeObserver.disconnect();
+    window.removeEventListener('mousedown', onDocumentMouseDown);
     window.removeEventListener('mousemove', onWindowMouseMove);
     window.removeEventListener('mouseup', onWindowMouseUp);
     window.removeEventListener('blur', onWindowBlur);

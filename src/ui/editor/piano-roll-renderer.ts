@@ -164,6 +164,8 @@ export function renderEventsCanvas(
 
   const firstBar = Math.max(0, Math.floor((viewStartFrame - barOffset) / barFrames));
   const lastBar = Math.ceil((viewEndFrame - barOffset) / barFrames);
+  const barPx = barFrames * vp.pxPerFrame;
+  const labelStep = barPx >= 26 ? 1 : barPx >= 13 ? 2 : barPx >= 7 ? 4 : 8;
 
   for (let bar = firstBar; bar <= lastBar; bar++) {
     const frame = barOffset + bar * barFrames;
@@ -177,10 +179,12 @@ export function renderEventsCanvas(
     ctx.lineTo(x, EVENTS_TOTAL_HEIGHT);
     ctx.stroke();
 
-    ctx.fillStyle = '#9aa6bf';
-    ctx.fillText(`${bar + 1}`, x + 4, RULER_HEIGHT * 0.52);
+    if (bar % labelStep === 0) {
+      ctx.fillStyle = '#9aa6bf';
+      ctx.fillText(`${bar + 1}`, x + 4, RULER_HEIGHT * 0.52);
+    }
 
-    if (barFrames * vp.pxPerFrame >= 80) {
+    if (barPx >= 80) {
       ctx.fillStyle = '#626d85';
       ctx.fillText(`${frame}f`, x + 22, RULER_HEIGHT * 0.52);
     }

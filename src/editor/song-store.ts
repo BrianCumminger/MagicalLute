@@ -314,6 +314,24 @@ export class SongStore {
     this.commit(withChannelNotes(this.song, channel, merged), true);
   }
 
+  /**
+   * Swaps all notes and envelope events (pattern + speed) between Square 1 and Square 2.
+   */
+  swapSquareChannels(): void {
+    const { sq1, sq2 } = this.song.tracks;
+    this.commit(
+      {
+        ...this.song,
+        tracks: {
+          ...this.song.tracks,
+          sq1: sq2,
+          sq2: sq1,
+        },
+      },
+      true,
+    );
+  }
+
   undo(): boolean {
     const prev = this.undoStack.pop();
     if (!prev) return false;
