@@ -1,0 +1,599 @@
+import type { ChannelId } from '../types/index.ts';
+import type { SquareEnvelopeEvent, TempoEvent } from './song-types.ts';
+
+/**
+ * Atomic timed sound event (one FF1 note or rest byte) together with the exact
+ * channel state required when it executes.
+ */
+export interface PlayableAtom {
+  readonly kind: 'note' | 'rest';
+  /** 0..11 for note, -1 for rest. */
+  readonly semitone: number;
+  /** 0..15 index into the active tempo table. */
+  readonly lenIndex: number;
+  /** 0..5 FF1 tempo table index ($F9-$FE). */
+  readonly tempo: number;
+  /** 0..3 for note, -1 for rest (octave does not affect rests). */
+  readonly octave: number;
+  /** 0..15 for sq1/sq2, -1 for tri. */
+  readonly envPattern: number;
+  /** 0..15 for sq1/sq2, -1 for tri. */
+  readonly envSpeed: number;
+}
+
+export interface ChannelSegment {
+  readonly atoms: readonly PlayableAtom[];
+  /** Explicit user song-wide finite loop repeat count (1..7 -> $D1-$D7). No nested $D1-$D7 allowed inside. */
+  readonly userFiniteRepeat?: number;
+  /** True on the segment where a song-wide $D0 infinite loop begins. */
+  readonly isInfiniteLoopStart?: boolean;
+}
+
+export interface OptimizedTrackResult {
+  readonly bytes: Uint8Array;
+  /** Number of per-track $D1-$D7 loops automatically inserted by the optimizer. */
+  readonly autoLoopsInserted: number;
+  /** True if the entire $D0 infinite loop body was folded to a shorter exact period. */
+  readonly infiniteLoopFolded: boolean;
+}
+
+interface ChannelEmitState {
+  tempo: number;
+  octave: number;
+  envPattern: number;
+  envSpeed: number;
+}
+
+interface StateSpanSummary {
+  firstTempo: number;
+  lastTempo: number;
+  firstOctave: number;
+  lastOctave: number;
+  firstEnvPattern: number;
+  lastEnvPattern: number;
+  firstEnvSpeed: number;
+  lastEnvSpeed: number;
+}
+
+const MAX_DP_LOOP_PERIOD = 256;
+const MAX_FF1_REPEAT_PLAYS = 8; // $D7 repeats 7 extra times = 8 total plays
+
+/**
+ * Removes tempo events that do not change the already-active tempo (keeping frame 0).
+ * Also deduplicates multiple events at the same frame (last one wins).
+ */
+export function pruneRedundantTempoEvents(events: readonly TempoEvent[]): TempoEvent[] {
+  const byFrame = new Map<number, number>();
+  for (const ev of events) {
+    byFrame.set(ev.frame, ev.tempoIndex);
+  }
+  const sorted = Array.from(byFrame.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([frame, tempoIndex]) => ({ frame, tempoIndex }));
+
+  if (sorted.length === 0) {
+    return [{ frame: 0, tempoIndex: 5 }];
+  }
+
+  const pruned: TempoEvent[] = [sorted[0]];
+  let activeTempo = sorted[0].tempoIndex;
+  for (let i = 1; i < sorted.length; i++) {
+    const ev = sorted[i];
+    if (ev.tempoIndex === activeTempo) continue;
+    pruned.push(ev);
+    activeTempo = ev.tempoIndex;
+  }
+  return pruned;
+}
+
+/**
+ * Removes envelope pattern and speed events that do not change the already-active value
+ * (preserving frame 0 initial events). Deduplicates same-frame same-kind events.
+ */
+export function pruneRedundantEnvelopeEvents(
+  events: readonly SquareEnvelopeEvent[],
+): SquareEnvelopeEvent[] {
+  const byFrameKind = new Map<string, SquareEnvelopeEvent>();
+  for (const ev of events) {
+    byFrameKind.set(`${ev.frame}:${ev.kind}`, ev);
+  }
+
+  const sorted = Array.from(byFrameKind.values()).sort((a, b) => {
+    if (a.frame !== b.frame) return a.frame - b.frame;
+    return a.kind === b.kind ? 0 : a.kind === 'pattern' ? -1 : 1;
+  });
+
+  const pruned: SquareEnvelopeEvent[] = [];
+  let activePattern = -1;
+  let activeSpeed = -1;
+
+  for (const ev of sorted) {
+    if (ev.kind === 'pattern') {
+      if (ev.frame > 0 && ev.value === activePattern) continue;
+      activePattern = ev.value;
+      pruned.push(ev);
+    } else {
+      if (ev.frame > 0 && ev.value === activeSpeed) continue;
+      activeSpeed = ev.value;
+      pruned.push(ev);
+    }
+  }
+  return pruned;
+}
+
+/**
+ * Emits size-optimized FF1 bytecode for a single channel:
+ * - Prunes redundant tempo, envelope pattern/speed, and octave re-emissions across loop boundaries.
+ * - Folds fully periodic `$D0` loop bodies to their shortest exact period on this channel.
+ * - Finds the globally byte-minimal set of non-overlapping per-track `$D1-$D7` loops in every
+ *   linear segment via 1D dynamic programming.
+ */
+export function emitOptimizedChannelBytes(
+  channel: ChannelId,
+  inputSegments: readonly ChannelSegment[],
+  targetBase: number,
+  hasInfiniteLoop: boolean,
+): OptimizedTrackResult {
+  const segments = inputSegments.slice();
+  let infiniteLoopFolded = false;
+
+  // Optional $D0 infinite-loop period folding: if the entire $D0 region on this channel is a single
+  // linear segment made of exact repetitions of a shorter period P, loop just P infinitely.
+  const d0Idx = hasInfiniteLoop ? segments.findIndex((s) => s.isInfiniteLoopStart) : -1;
+  if (d0Idx >= 0 && d0Idx === segments.length - 1 && !segments[d0Idx].userFiniteRepeat) {
+    const body = segments[d0Idx].atoms;
+    const shortestPeriod = findShortestExactPeriod(body, channel);
+    if (shortestPeriod > 0 && shortestPeriod < body.length) {
+      segments[d0Idx] = {
+        ...segments[d0Idx],
+        atoms: body.slice(0, shortestPeriod),
+      };
+      infiniteLoopFolded = true;
+    }
+  }
+
+  const bytes: number[] = [];
+  const state: ChannelEmitState = {
+    tempo: -1,
+    octave: -1,
+    envPattern: -1,
+    envSpeed: -1,
+  };
+
+  let loopTargetOffset = 0;
+  let autoLoopsInserted = 0;
+
+  for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+    const seg = segments[sIdx];
+
+    if (seg.isInfiniteLoopStart) {
+      if (bytes.length === 0) {
+        // Loop starts at frame 0: keep $D0 target cleanly at offset 0 (same size, $100-friendly).
+        loopTargetOffset = 0;
+      } else {
+        const d0Atoms = flattenSegmentAtoms(segments, sIdx, segments.length);
+        const summary = summarizeStateSpan(d0Atoms, channel);
+        emitPreLoopState(bytes, state, summary, channel);
+        loopTargetOffset = bytes.length;
+        invalidateMismatchedLoopState(state, summary, channel);
+      }
+    }
+
+    if (seg.userFiniteRepeat !== undefined) {
+      const summary = summarizeStateSpan(seg.atoms, channel);
+      emitPreLoopState(bytes, state, summary, channel);
+      const finiteStartOff = bytes.length;
+      invalidateMismatchedLoopState(state, summary, channel);
+
+      for (const atom of seg.atoms) {
+        emitAtom(bytes, state, atom, channel);
+      }
+
+      const targetAddr = (targetBase + finiteStartOff) & 0xffff;
+      bytes.push(
+        0xd0 | (seg.userFiniteRepeat & 0x07),
+        targetAddr & 0xff,
+        (targetAddr >> 8) & 0xff,
+      );
+    } else {
+      autoLoopsInserted += emitLinearSegmentWithOptimalLoops(
+        channel,
+        seg.atoms,
+        state,
+        bytes,
+        targetBase,
+      );
+    }
+  }
+
+  if (hasInfiniteLoop) {
+    const targetAddr = (targetBase + loopTargetOffset) & 0xffff;
+    bytes.push(0xd0, targetAddr & 0xff, (targetAddr >> 8) & 0xff);
+  } else {
+    bytes.push(0xff);
+  }
+
+  return {
+    bytes: Uint8Array.from(bytes),
+    autoLoopsInserted,
+    infiniteLoopFolded,
+  };
+}
+
+function atomsEqual(a: PlayableAtom, b: PlayableAtom, channel: ChannelId): boolean {
+  if (a.kind !== b.kind || a.lenIndex !== b.lenIndex || a.tempo !== b.tempo) {
+    return false;
+  }
+  if (a.kind === 'note' && (a.semitone !== b.semitone || a.octave !== b.octave)) {
+    return false;
+  }
+  if (channel !== 'tri' && (a.envPattern !== b.envPattern || a.envSpeed !== b.envSpeed)) {
+    return false;
+  }
+  return true;
+}
+
+function findShortestExactPeriod(atoms: readonly PlayableAtom[], channel: ChannelId): number {
+  const n = atoms.length;
+  if (n < 2) return n;
+  const maxPeriod = Math.floor(n / 2);
+  for (let p = 1; p <= maxPeriod; p++) {
+    if (n % p !== 0) continue;
+    let matches = true;
+    for (let i = p; i < n; i++) {
+      if (!atomsEqual(atoms[i], atoms[i - p], channel)) {
+        matches = false;
+        break;
+      }
+    }
+    if (matches) return p;
+  }
+  return n;
+}
+
+function flattenSegmentAtoms(
+  segments: readonly ChannelSegment[],
+  fromIdx: number,
+  toIdx: number,
+): PlayableAtom[] {
+  const out: PlayableAtom[] = [];
+  for (let i = fromIdx; i < toIdx; i++) {
+    for (const a of segments[i].atoms) {
+      out.push(a);
+    }
+  }
+  return out;
+}
+
+function summarizeStateSpan(
+  atoms: readonly PlayableAtom[],
+  channel: ChannelId,
+  start = 0,
+  end = atoms.length,
+): StateSpanSummary {
+  const summary: StateSpanSummary = {
+    firstTempo: -1,
+    lastTempo: -1,
+    firstOctave: -1,
+    lastOctave: -1,
+    firstEnvPattern: -1,
+    lastEnvPattern: -1,
+    firstEnvSpeed: -1,
+    lastEnvSpeed: -1,
+  };
+
+  for (let i = start; i < end; i++) {
+    const a = atoms[i];
+    if (summary.firstTempo === -1) summary.firstTempo = a.tempo;
+    summary.lastTempo = a.tempo;
+
+    if (a.kind === 'note') {
+      if (summary.firstOctave === -1) summary.firstOctave = a.octave;
+      summary.lastOctave = a.octave;
+    }
+
+    if (channel !== 'tri') {
+      if (summary.firstEnvPattern === -1) summary.firstEnvPattern = a.envPattern;
+      summary.lastEnvPattern = a.envPattern;
+
+      if (summary.firstEnvSpeed === -1) summary.firstEnvSpeed = a.envSpeed;
+      summary.lastEnvSpeed = a.envSpeed;
+    }
+  }
+
+  return summary;
+}
+
+/**
+ * Before a loop target label: for any state variable whose end-of-loop value ALREADY matches
+ * its first-needed value inside the loop, emit it once outside the loop if the incoming state differs.
+ */
+function emitPreLoopState(
+  bytes: number[],
+  state: ChannelEmitState,
+  summary: StateSpanSummary,
+  channel: ChannelId,
+): void {
+  if (
+    summary.firstTempo !== -1 &&
+    summary.lastTempo === summary.firstTempo &&
+    state.tempo !== summary.firstTempo
+  ) {
+    bytes.push(0xf9 + summary.firstTempo);
+    state.tempo = summary.firstTempo;
+  }
+
+  if (channel !== 'tri') {
+    if (
+      summary.firstEnvPattern !== -1 &&
+      summary.lastEnvPattern === summary.firstEnvPattern &&
+      state.envPattern !== summary.firstEnvPattern
+    ) {
+      bytes.push(0xe0 + (summary.firstEnvPattern & 0x0f));
+      state.envPattern = summary.firstEnvPattern;
+    }
+    if (
+      summary.firstEnvSpeed !== -1 &&
+      summary.lastEnvSpeed === summary.firstEnvSpeed &&
+      state.envSpeed !== summary.firstEnvSpeed
+    ) {
+      bytes.push(0xf8, summary.firstEnvSpeed & 0x0f);
+      state.envSpeed = summary.firstEnvSpeed;
+    }
+  }
+
+  if (
+    summary.firstOctave !== -1 &&
+    summary.lastOctave === summary.firstOctave &&
+    state.octave !== summary.firstOctave
+  ) {
+    bytes.push(0xd8 + summary.firstOctave);
+    state.octave = summary.firstOctave;
+  }
+}
+
+/**
+ * Right after a loop target label: any state variable whose end-of-loop value differs from
+ * its first-needed value inside the loop MUST be emitted inside the loop body so iterations 2..N
+ * restore it cleanly. Invalidating it in `state` forces `emitAtom` to emit it at first use.
+ */
+function invalidateMismatchedLoopState(
+  state: ChannelEmitState,
+  summary: StateSpanSummary,
+  channel: ChannelId,
+): void {
+  if (summary.firstTempo !== -1 && summary.lastTempo !== summary.firstTempo) {
+    state.tempo = -1;
+  }
+  if (summary.firstOctave !== -1 && summary.lastOctave !== summary.firstOctave) {
+    state.octave = -1;
+  }
+  if (channel !== 'tri') {
+    if (summary.firstEnvPattern !== -1 && summary.lastEnvPattern !== summary.firstEnvPattern) {
+      state.envPattern = -1;
+    }
+    if (summary.firstEnvSpeed !== -1 && summary.lastEnvSpeed !== summary.firstEnvSpeed) {
+      state.envSpeed = -1;
+    }
+  }
+}
+
+function countAtomBytes(state: ChannelEmitState, atom: PlayableAtom, channel: ChannelId): number {
+  let cost = 1; // note or rest byte itself
+  if (atom.tempo !== state.tempo) {
+    cost += 1;
+    state.tempo = atom.tempo;
+  }
+  if (channel !== 'tri') {
+    if (atom.envPattern !== state.envPattern) {
+      cost += 1;
+      state.envPattern = atom.envPattern;
+    }
+    if (atom.envSpeed !== state.envSpeed) {
+      cost += 2;
+      state.envSpeed = atom.envSpeed;
+    }
+  }
+  if (atom.kind === 'note' && atom.octave !== state.octave) {
+    cost += 1;
+    state.octave = atom.octave;
+  }
+  return cost;
+}
+
+function emitAtom(
+  bytes: number[],
+  state: ChannelEmitState,
+  atom: PlayableAtom,
+  channel: ChannelId,
+): void {
+  if (atom.tempo !== state.tempo) {
+    bytes.push(0xf9 + atom.tempo);
+    state.tempo = atom.tempo;
+  }
+  if (channel !== 'tri') {
+    if (atom.envPattern !== state.envPattern) {
+      bytes.push(0xe0 + (atom.envPattern & 0x0f));
+      state.envPattern = atom.envPattern;
+    }
+    if (atom.envSpeed !== state.envSpeed) {
+      bytes.push(0xf8, atom.envSpeed & 0x0f);
+      state.envSpeed = atom.envSpeed;
+    }
+  }
+  if (atom.kind === 'note') {
+    if (atom.octave !== state.octave) {
+      bytes.push(0xd8 + atom.octave);
+      state.octave = atom.octave;
+    }
+    bytes.push(((atom.semitone & 0x0f) << 4) | (atom.lenIndex & 0x0f));
+  } else {
+    bytes.push(0xc0 | (atom.lenIndex & 0x0f));
+  }
+}
+
+function computeLoopCost(
+  atoms: readonly PlayableAtom[],
+  start: number,
+  period: number,
+  incoming: ChannelEmitState,
+  channel: ChannelId,
+): number {
+  const sim: ChannelEmitState = { ...incoming };
+  const summary = summarizeStateSpan(atoms, channel, start, start + period);
+
+  let cost = 3; // $D1-$D7 opcode + 16-bit target pointer
+
+  // Pre-loop state setup bytes
+  if (
+    summary.firstTempo !== -1 &&
+    summary.lastTempo === summary.firstTempo &&
+    sim.tempo !== summary.firstTempo
+  ) {
+    cost += 1;
+    sim.tempo = summary.firstTempo;
+  }
+  if (channel !== 'tri') {
+    if (
+      summary.firstEnvPattern !== -1 &&
+      summary.lastEnvPattern === summary.firstEnvPattern &&
+      sim.envPattern !== summary.firstEnvPattern
+    ) {
+      cost += 1;
+      sim.envPattern = summary.firstEnvPattern;
+    }
+    if (
+      summary.firstEnvSpeed !== -1 &&
+      summary.lastEnvSpeed === summary.firstEnvSpeed &&
+      sim.envSpeed !== summary.firstEnvSpeed
+    ) {
+      cost += 2;
+      sim.envSpeed = summary.firstEnvSpeed;
+    }
+  }
+  if (
+    summary.firstOctave !== -1 &&
+    summary.lastOctave === summary.firstOctave &&
+    sim.octave !== summary.firstOctave
+  ) {
+    cost += 1;
+    sim.octave = summary.firstOctave;
+  }
+
+  invalidateMismatchedLoopState(sim, summary, channel);
+
+  for (let i = start; i < start + period; i++) {
+    cost += countAtomBytes(sim, atoms[i], channel);
+  }
+
+  return cost;
+}
+
+type DpChoice =
+  | { readonly kind: 'single' }
+  | { readonly kind: 'loop'; readonly period: number; readonly plays: number };
+
+/**
+ * Uses 1D exact dynamic programming to find the globally byte-minimal encoding of a linear
+ * atom segment using non-overlapping FF1 `$D1-$D7` loops (2..8 plays each).
+ */
+function emitLinearSegmentWithOptimalLoops(
+  channel: ChannelId,
+  atoms: readonly PlayableAtom[],
+  state: ChannelEmitState,
+  bytes: number[],
+  targetBase: number,
+): number {
+  const n = atoms.length;
+  if (n === 0) return 0;
+
+  // Because every encoding preserves exact channel execution semantics, the channel state
+  // entering atom `i` is invariant across all valid compressions of `atoms[0..i-1]`.
+  const stateBefore: ChannelEmitState[] = new Array(n + 1);
+  const linearAtomCost = new Int32Array(n);
+  const prefixCost = new Int32Array(n + 1);
+
+  const sim: ChannelEmitState = { ...state };
+  stateBefore[0] = { ...sim };
+  for (let i = 0; i < n; i++) {
+    linearAtomCost[i] = countAtomBytes(sim, atoms[i], channel);
+    prefixCost[i + 1] = prefixCost[i] + linearAtomCost[i];
+    stateBefore[i + 1] = { ...sim };
+  }
+
+  const dp = new Int32Array(n + 1);
+  const choice: DpChoice[] = new Array(n);
+  dp[n] = 0;
+
+  for (let i = n - 1; i >= 0; i--) {
+    let bestCost = linearAtomCost[i] + dp[i + 1];
+    let bestChoice: DpChoice = { kind: 'single' };
+
+    const maxPeriod = Math.min(MAX_DP_LOOP_PERIOD, Math.floor((n - i) / 2));
+    for (let period = 1; period <= maxPeriod; period++) {
+      // Fast O(1) rejection on the first atom of the repeat
+      if (!atomsEqual(atoms[i], atoms[i + period], channel)) continue;
+
+      // Verify full first repeat and extend up to MAX_FF1_REPEAT_PLAYS (8 total plays -> $D7)
+      let plays = 1;
+      const maxPlays = Math.min(MAX_FF1_REPEAT_PLAYS, Math.floor((n - i) / period));
+      for (let rep = 1; rep < maxPlays; rep++) {
+        const repStart = i + rep * period;
+        let same = true;
+        for (let k = 0; k < period; k++) {
+          if (!atomsEqual(atoms[i + k], atoms[repStart + k], channel)) {
+            same = false;
+            break;
+          }
+        }
+        if (!same) break;
+        plays++;
+      }
+
+      if (plays < 2) continue;
+
+      const loopBytes = computeLoopCost(atoms, i, period, stateBefore[i], channel);
+      for (let k = 2; k <= plays; k++) {
+        const unrolledBytes = prefixCost[i + k * period] - prefixCost[i];
+        if (loopBytes >= unrolledBytes) continue;
+
+        const totalCost = loopBytes + dp[i + k * period];
+        if (totalCost < bestCost) {
+          bestCost = totalCost;
+          bestChoice = { kind: 'loop', period, plays: k };
+        }
+      }
+    }
+
+    dp[i] = bestCost;
+    choice[i] = bestChoice;
+  }
+
+  // Reconstruct optimal bytecode forward
+  let loopsInserted = 0;
+  let i = 0;
+  while (i < n) {
+    const c = choice[i];
+    if (c.kind === 'single') {
+      emitAtom(bytes, state, atoms[i], channel);
+      i += 1;
+    } else {
+      const summary = summarizeStateSpan(atoms, channel, i, i + c.period);
+      emitPreLoopState(bytes, state, summary, channel);
+      const loopStartOff = bytes.length;
+      invalidateMismatchedLoopState(state, summary, channel);
+
+      for (let k = 0; k < c.period; k++) {
+        emitAtom(bytes, state, atoms[i + k], channel);
+      }
+
+      const repeatCount = c.plays - 1; // 1..7 -> $D1..$D7
+      const targetAddr = (targetBase + loopStartOff) & 0xffff;
+      bytes.push(0xd0 | (repeatCount & 0x07), targetAddr & 0xff, (targetAddr >> 8) & 0xff);
+      loopsInserted++;
+      i += c.plays * c.period;
+    }
+  }
+
+  return loopsInserted;
+}

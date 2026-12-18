@@ -406,3 +406,237 @@ describe('BPM tempo finder & bar-relative note labels', () => {
     expect(new Set(loopIds).size).toBe(2);
   });
 });
+
+function assertPlaybackIdentical(song: Song, framesToSimulate: number): {
+  readonly unoptimized: ReturnType<typeof compileSong>;
+  readonly optimized: ReturnType<typeof compileSong>;
+} {
+  const unoptimized = compileSong(song, { optimize: false });
+  const optimized = compileSong(song, { optimize: true });
+
+  const engRaw = new Ff1MusicEngine();
+  engRaw.load(unoptimized.loaded.memory, unoptimized.loaded.pointers, unoptimized.loaded.active);
+
+  const engOpt = new Ff1MusicEngine();
+  engOpt.load(optimized.loaded.memory, optimized.loaded.pointers, optimized.loaded.active);
+
+  for (let f = 0; f < framesToSimulate; f++) {
+    const rRaw = engRaw.stepFrame();
+    const rOpt = engOpt.stepFrame();
+    expect(rOpt.stopped, `stopped mismatch at frame ${f}`).toBe(rRaw.stopped);
+    expect(rOpt.error, `error at frame ${f}`).toBeUndefined();
+    expect(rOpt.writes, `APU register writes mismatch at frame ${f}`).toEqual(rRaw.writes);
+    if (rRaw.stopped) break;
+  }
+
+  return { unoptimized, optimized };
+}
+
+describe('FF1 bytecode export optimizer', () => {
+  it('removes redundant tempo and envelope events without changing playback', () => {
+    const base = createEmptySong('Redundant Events');
+    const cleanSong: Song = {
+      ...base,
+      tempoEvents: [
+        { frame: 0, tempoIndex: 5 },
+        { frame: 48, tempoIndex: 2 },
+      ],
+      tracks: {
+        sq1: {
+          notes: [
+            { id: 'n1', startFrame: 0, durationFrames: 48, pitch: 60 },
+            { id: 'n2', startFrame: 48, durationFrames: 24, pitch: 64 },
+          ],
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 2 },
+            { frame: 0, kind: 'speed', value: 6 },
+          ],
+        },
+        sq2: {
+          notes: [{ id: 'n3', startFrame: 0, durationFrames: 48, pitch: 55 }],
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 0 },
+            { frame: 0, kind: 'speed', value: 8 },
+          ],
+        },
+        tri: {
+          notes: [{ id: 'n4', startFrame: 0, durationFrames: 48, pitch: 48 }],
+        },
+      },
+    };
+
+    const songWithRedundant: Song = {
+      ...cleanSong,
+      tempoEvents: [
+        { frame: 0, tempoIndex: 5 },
+        { frame: 16, tempoIndex: 5 }, // redundant (still 5)
+        { frame: 32, tempoIndex: 5 }, // redundant (still 5)
+        { frame: 48, tempoIndex: 2 }, // real change
+        { frame: 60, tempoIndex: 2 }, // redundant (still 2)
+      ],
+      tracks: {
+        ...cleanSong.tracks,
+        sq1: {
+          ...cleanSong.tracks.sq1,
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 2 },
+            { frame: 0, kind: 'speed', value: 6 },
+            { frame: 16, kind: 'pattern', value: 2 }, // redundant
+            { frame: 32, kind: 'speed', value: 6 },   // redundant
+          ],
+        },
+        sq2: {
+          ...cleanSong.tracks.sq2,
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 0 },
+            { frame: 0, kind: 'speed', value: 8 },
+            { frame: 24, kind: 'pattern', value: 0 }, // redundant
+          ],
+        },
+      },
+    };
+
+    const unoptRedundant = compileSong(songWithRedundant, { optimize: false });
+    const optRedundant = compileSong(songWithRedundant, { optimize: true });
+    const cleanCompiled = compileSong(cleanSong, { optimize: false });
+
+    // Optimized bytecode of the redundant song matches the clean song's playback frame-for-frame
+    const engClean = new Ff1MusicEngine();
+    engClean.load(cleanCompiled.loaded.memory, cleanCompiled.loaded.pointers, cleanCompiled.loaded.active);
+    const engOpt = new Ff1MusicEngine();
+    engOpt.load(optRedundant.loaded.memory, optRedundant.loaded.pointers, optRedundant.loaded.active);
+
+    for (let f = 0; f < 100; f++) {
+      const rClean = engClean.stepFrame();
+      const rOpt = engOpt.stepFrame();
+      expect(rOpt.stopped).toBe(rClean.stopped);
+      expect(rOpt.error).toBeUndefined();
+      expect(rOpt.writes).toEqual(rClean.writes);
+      if (rClean.stopped) break;
+    }
+
+    expect(optRedundant.optimization!.totalSavedBytes).toBeGreaterThan(0);
+    // Triangle no longer gets a spurious re-trigger warning from the no-op tempo events at 16/32
+    expect(optRedundant.warnings.filter((w) => w.channel === 'tri')).toHaveLength(0);
+    expect(optRedundant.tracks.sq1.length).toBeLessThan(unoptRedundant.tracks.sq1.length);
+  });
+
+  it('inserts optimal per-track $D1-$D7 loops for repeating octave-spanning riffs with exact APU parity', () => {
+    const base = createEmptySong('12-Bar Bass Ostinato');
+    const triNotes = [];
+    const sq1Notes = [];
+    // 12 bars of 64 frames (768f total): Tri repeats an octave-spanning 4-note riff 12x;
+    // Sq1 plays a non-repeating ascending melody.
+    for (let bar = 0; bar < 12; bar++) {
+      const f = bar * 64;
+      triNotes.push(
+        { id: `t_${bar}_0`, startFrame: f, durationFrames: 16, pitch: 36 },      // C2 (oct 0)
+        { id: `t_${bar}_1`, startFrame: f + 16, durationFrames: 16, pitch: 48 }, // C3 (oct 1)
+        { id: `t_${bar}_2`, startFrame: f + 32, durationFrames: 16, pitch: 43 }, // G2 (oct 0)
+        { id: `t_${bar}_3`, startFrame: f + 48, durationFrames: 16, pitch: 50 }, // D3 (oct 1)
+      );
+      sq1Notes.push(
+        { id: `s_${bar}_0`, startFrame: f, durationFrames: 32, pitch: 60 + bar },
+        { id: `s_${bar}_1`, startFrame: f + 32, durationFrames: 32, pitch: 62 + bar },
+      );
+    }
+
+    const song: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        ...base.tracks,
+        sq1: { ...base.tracks.sq1, notes: sq1Notes },
+        tri: { notes: triNotes },
+      },
+    };
+
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 800);
+    expect(optimized.optimization!.autoLoopsInserted.tri).toBeGreaterThanOrEqual(1);
+    expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length * 0.4);
+  });
+
+  it('folds periodic $D0 infinite loops and restores cross-loop octave/envelope changes accurately', () => {
+    const base = createEmptySong('Intro + Looped Ostinato');
+    const triNotes = [
+      // Intro bar [0..64)
+      { id: 'ti0', startFrame: 0, durationFrames: 32, pitch: 40 },
+      { id: 'ti1', startFrame: 32, durationFrames: 32, pitch: 43 },
+    ];
+    // Inside $D0 [64..320): 4 identical 64f bars on Tri
+    for (let b = 0; b < 4; b++) {
+      const f = 64 + b * 64;
+      triNotes.push(
+        { id: `tl_${b}_0`, startFrame: f, durationFrames: 16, pitch: 36 },
+        { id: `tl_${b}_1`, startFrame: f + 16, durationFrames: 16, pitch: 48 },
+        { id: `tl_${b}_2`, startFrame: f + 32, durationFrames: 16, pitch: 43 },
+        { id: `tl_${b}_3`, startFrame: f + 48, durationFrames: 16, pitch: 48 },
+      );
+    }
+
+    const song: Song = {
+      ...base,
+      loop: { startFrame: 64, endFrame: 320 },
+      tracks: {
+        sq1: {
+          notes: [
+            { id: 's0', startFrame: 0, durationFrames: 64, pitch: 60 },   // oct 1
+            { id: 's1', startFrame: 64, durationFrames: 64, pitch: 64 },  // oct 1 (loop start)
+            { id: 's2', startFrame: 128, durationFrames: 64, pitch: 72 }, // oct 2
+            { id: 's3', startFrame: 192, durationFrames: 64, pitch: 76 }, // oct 2
+            { id: 's4', startFrame: 256, durationFrames: 64, pitch: 79 }, // oct 2 (loop end differs!)
+          ],
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 0 },
+            { frame: 0, kind: 'speed', value: 8 },
+            { frame: 64, kind: 'pattern', value: 3 },
+            { frame: 192, kind: 'pattern', value: 7 }, // changes mid-loop -> must reset to 3 on pass 2!
+            { frame: 192, kind: 'speed', value: 4 },
+          ],
+        },
+        sq2: { notes: [], envelopeEvents: base.tracks.sq2.envelopeEvents },
+        tri: { notes: triNotes },
+      },
+    };
+
+    // Simulate 750 frames (intro + nearly 3 full passes of the $D0 loop!)
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 750);
+    expect(optimized.optimization!.infiniteLoopFolded.tri).toBe(true);
+    expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length * 0.5);
+  });
+
+  it('never nests auto-inserted $D1-$D7 inside user finite loops and preserves exact parity', () => {
+    const base = createEmptySong('User Finite + Auto Outer');
+    const triNotes = [];
+    // User finite loop [0..64) x2 (plays 128f), followed by 4 repeated 32f bars [64..192)
+    triNotes.push(
+      { id: 'u0', startFrame: 0, durationFrames: 16, pitch: 48 },
+      { id: 'u1', startFrame: 16, durationFrames: 16, pitch: 50 },
+      { id: 'u2', startFrame: 32, durationFrames: 16, pitch: 48 },
+      { id: 'u3', startFrame: 48, durationFrames: 16, pitch: 50 },
+    );
+    for (let b = 0; b < 4; b++) {
+      const f = 64 + b * 32;
+      triNotes.push(
+        { id: `o_${b}_0`, startFrame: f, durationFrames: 8, pitch: 36 },
+        { id: `o_${b}_1`, startFrame: f + 8, durationFrames: 8, pitch: 40 },
+        { id: `o_${b}_2`, startFrame: f + 16, durationFrames: 8, pitch: 43 },
+        { id: `o_${b}_3`, startFrame: f + 24, durationFrames: 8, pitch: 48 },
+      );
+    }
+
+    const song: Song = {
+      ...base,
+      finiteLoops: [{ id: 'fl_user', startFrame: 0, endFrame: 64, repeatCount: 1 }],
+      loop: { startFrame: 0, endFrame: 192 },
+      tracks: {
+        ...base.tracks,
+        tri: { notes: triNotes },
+      },
+    };
+
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 600);
+    expect(optimized.optimization!.autoLoopsInserted.tri).toBeGreaterThanOrEqual(1);
+    expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length);
+  });
+});

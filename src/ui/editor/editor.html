@@ -592,9 +592,13 @@
     <div class="dialog-form">
       <h3>Export Compiled FF1 Hex</h3>
       <p class="panel-desc">
-        Choose the target base address for each channel to rebase <code>$D0</code> loop pointers
+        Choose the target base address for each channel to rebase <code>$D0</code>–<code>$D7</code> loop pointers
         (songs without a loop automatically end with <code>$FF</code>).
       </p>
+      <label class="inline-check">
+        <input type="checkbox" checked data-exp-optimize />
+        <span>Optimize size (per-track <code>$D1–$D7</code> loops &amp; redundant event removal)</span>
+      </label>
       <div class="dialog-tracks">
         <div class="dialog-track">
           <div class="dialog-track-head">

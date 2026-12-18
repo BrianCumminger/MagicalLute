@@ -9,6 +9,13 @@ import { CHANNELS, type ChannelId, type TrackPointers } from '../types/index.ts'
 import { decomposeDuration } from './durations.ts';
 import { validateFiniteLoops } from './loop-timing.ts';
 import {
+  emitOptimizedChannelBytes,
+  pruneRedundantEnvelopeEvents,
+  pruneRedundantTempoEvents,
+  type ChannelSegment,
+  type PlayableAtom,
+} from './optimizer.ts';
+import {
   getTempoAtFrame,
   pitchToFf1,
   type FiniteLoop,
@@ -37,10 +44,23 @@ export class SongCompileError extends Error {
 
 export interface CompileSongOptions {
   /**
-   * Target 16-bit base addresses used when emitting $D0 loop pointers.
+   * Target 16-bit base addresses used when emitting $D0/$D1-$D7 loop pointers.
    * Defaults to fixed playback slots ($8000 / $9000 / $A000).
    */
   readonly targetBases?: TrackPointers;
+  /**
+   * When true, prunes redundant tempo/envelope/octave events, folds periodic $D0
+   * loop bodies, and inserts per-track $D1-$D7 loops to minimize bytecode size.
+   */
+  readonly optimize?: boolean;
+}
+
+export interface OptimizationStats {
+  readonly unoptimizedBytes: Readonly<Record<ChannelId, number>>;
+  readonly optimizedBytes: Readonly<Record<ChannelId, number>>;
+  readonly autoLoopsInserted: Readonly<Record<ChannelId, number>>;
+  readonly infiniteLoopFolded: Readonly<Record<ChannelId, boolean>>;
+  readonly totalSavedBytes: number;
 }
 
 export interface CompiledSong {
@@ -49,6 +69,7 @@ export interface CompiledSong {
   readonly loaded: LoadedSongMemory;
   readonly totalFrames: number;
   readonly warnings: readonly CompileWarning[];
+  readonly optimization?: OptimizationStats;
 }
 
 /**
@@ -91,23 +112,86 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
     throw new SongCompileError('sq1', activeFiniteLoops[0]?.startFrame ?? 0, loopValidationErr);
   }
 
-  const sq1 = compileChannel(song, 'sq1', totalFrames, targetBases.sq1, activeFiniteLoops, warnings);
-  const sq2 = compileChannel(song, 'sq2', totalFrames, targetBases.sq2, activeFiniteLoops, warnings);
-  const tri = compileChannel(song, 'tri', totalFrames, targetBases.tri, activeFiniteLoops, warnings);
+  const sq1Raw = compileChannel(song, 'sq1', totalFrames, targetBases.sq1, activeFiniteLoops, warnings);
+  const sq2Raw = compileChannel(song, 'sq2', totalFrames, targetBases.sq2, activeFiniteLoops, warnings);
+  const triRaw = compileChannel(song, 'tri', totalFrames, targetBases.tri, activeFiniteLoops, warnings);
 
-  const tracks: RawTrackData = { sq1, sq2, tri };
+  let tracks: RawTrackData = { sq1: sq1Raw, sq2: sq2Raw, tri: triRaw };
+  let optimization: OptimizationStats | undefined;
+
+  if (options.optimize) {
+    const optWarnings: CompileWarning[] = [];
+    const sq1Opt = compileChannelOptimized(
+      song,
+      'sq1',
+      totalFrames,
+      targetBases.sq1,
+      activeFiniteLoops,
+      optWarnings,
+    );
+    const sq2Opt = compileChannelOptimized(
+      song,
+      'sq2',
+      totalFrames,
+      targetBases.sq2,
+      activeFiniteLoops,
+      optWarnings,
+    );
+    const triOpt = compileChannelOptimized(
+      song,
+      'tri',
+      totalFrames,
+      targetBases.tri,
+      activeFiniteLoops,
+      optWarnings,
+    );
+
+    // Replace warnings with the post-pruning warnings (redundant events won't cause spurious split warnings).
+    warnings.length = 0;
+    warnings.push(...optWarnings);
+
+    tracks = {
+      sq1: sq1Opt.bytes,
+      sq2: sq2Opt.bytes,
+      tri: triOpt.bytes,
+    };
+
+    const unoptTotal = sq1Raw.length + sq2Raw.length + triRaw.length;
+    const optTotal = sq1Opt.bytes.length + sq2Opt.bytes.length + triOpt.bytes.length;
+    optimization = {
+      unoptimizedBytes: { sq1: sq1Raw.length, sq2: sq2Raw.length, tri: triRaw.length },
+      optimizedBytes: {
+        sq1: sq1Opt.bytes.length,
+        sq2: sq2Opt.bytes.length,
+        tri: triOpt.bytes.length,
+      },
+      autoLoopsInserted: {
+        sq1: sq1Opt.autoLoopsInserted,
+        sq2: sq2Opt.autoLoopsInserted,
+        tri: triOpt.autoLoopsInserted,
+      },
+      infiniteLoopFolded: {
+        sq1: sq1Opt.infiniteLoopFolded,
+        sq2: sq2Opt.infiniteLoopFolded,
+        tri: triOpt.infiniteLoopFolded,
+      },
+      totalSavedBytes: Math.max(0, unoptTotal - optTotal),
+    };
+  }
+
   const loaded = loadTracksIntoMemory(tracks, { sourceBases: targetBases });
 
   return {
     tracks,
     hex: {
-      sq1: formatBytesAsHex(sq1),
-      sq2: formatBytesAsHex(sq2),
-      tri: formatBytesAsHex(tri),
+      sq1: formatBytesAsHex(tracks.sq1),
+      sq2: formatBytesAsHex(tracks.sq2),
+      tri: formatBytesAsHex(tracks.tri),
     },
     loaded,
     totalFrames,
     warnings,
+    ...(optimization ? { optimization } : {}),
   };
 }
 
@@ -330,6 +414,197 @@ function compileChannel(
   }
 
   return Uint8Array.from(bytes);
+}
+
+function compileChannelOptimized(
+  song: Song,
+  channel: ChannelId,
+  totalFrames: number,
+  targetBase: number,
+  finiteLoops: readonly FiniteLoop[],
+  warnings: CompileWarning[],
+): {
+  readonly bytes: Uint8Array;
+  readonly autoLoopsInserted: number;
+  readonly infiniteLoopFolded: boolean;
+} {
+  const rawNotes = song.tracks[channel].notes
+    .filter((n) => n.startFrame < totalFrames && n.durationFrames > 0)
+    .slice()
+    .sort((a, b) => a.startFrame - b.startFrame);
+
+  if (rawNotes.length === 0 || totalFrames === 0) {
+    return { bytes: new Uint8Array(0), autoLoopsInserted: 0, infiniteLoopFolded: false };
+  }
+
+  // Prune redundant tempo & envelope events BEFORE creating timeline boundaries so
+  // no-op events do not split rests or sustained notes.
+  const tempoEvents = pruneRedundantTempoEvents(song.tempoEvents);
+  const envEvents: readonly SquareEnvelopeEvent[] =
+    channel === 'tri' ? [] : pruneRedundantEnvelopeEvents(song.tracks[channel].envelopeEvents);
+
+  // Build structural segment boundaries: [0, totalFrames], $D0 startFrame, and user finite loops.
+  const segFrameSet = new Set<number>([0, totalFrames]);
+  if (song.loop !== null && song.loop.startFrame > 0 && song.loop.startFrame < totalFrames) {
+    segFrameSet.add(song.loop.startFrame);
+  }
+  for (const fl of finiteLoops) {
+    segFrameSet.add(fl.startFrame);
+    segFrameSet.add(fl.endFrame);
+  }
+  const segFrames = Array.from(segFrameSet).sort((a, b) => a - b);
+
+  const finiteLoopBySpan = new Map<number, FiniteLoop>();
+  for (const fl of finiteLoops) {
+    finiteLoopBySpan.set(fl.startFrame, fl);
+  }
+
+  // Event & note boundaries within the track
+  const detailBoundarySet = new Set<number>(segFrames);
+  for (const ev of tempoEvents) {
+    if (ev.frame > 0 && ev.frame < totalFrames) detailBoundarySet.add(ev.frame);
+  }
+  for (const ev of envEvents) {
+    if (ev.frame > 0 && ev.frame < totalFrames) detailBoundarySet.add(ev.frame);
+  }
+  for (const note of rawNotes) {
+    detailBoundarySet.add(note.startFrame);
+    detailBoundarySet.add(Math.min(note.startFrame + note.durationFrames, totalFrames));
+  }
+  const detailBoundaries = Array.from(detailBoundarySet).sort((a, b) => a - b);
+
+  const segments: ChannelSegment[] = [];
+  for (let s = 0; s < segFrames.length - 1; s++) {
+    const segStart = segFrames[s];
+    const segEnd = segFrames[s + 1];
+    if (segEnd <= segStart) continue;
+
+    const userFl = finiteLoopBySpan.get(segStart);
+    const userFiniteRepeat =
+      userFl && userFl.endFrame === segEnd ? userFl.repeatCount : undefined;
+    const isInfiniteLoopStart = song.loop !== null && segStart === song.loop.startFrame;
+
+    const atoms: PlayableAtom[] = [];
+    for (let i = 0; i < detailBoundaries.length - 1; i++) {
+      const f0 = detailBoundaries[i];
+      const f1 = detailBoundaries[i + 1];
+      if (f1 <= segStart) continue;
+      if (f0 >= segEnd) break;
+      const span = f1 - f0;
+      if (span <= 0) continue;
+
+      const activeTempo = getTempoAtFrame(tempoEvents, f0);
+      const envState =
+        channel === 'tri'
+          ? { pattern: -1, speed: -1 }
+          : getEnvelopeStateAtFrame(envEvents, f0);
+
+      const lengths = decomposeDuration(span, activeTempo);
+      if (lengths === null) {
+        throw new SongCompileError(
+          channel,
+          f0,
+          `Duration of ${span} frame(s) cannot be encoded in tempo ${activeTempo} ($${(0xf9 + activeTempo).toString(16).toUpperCase()}).`,
+        );
+      }
+
+      const activeNote = findCoveringNote(rawNotes, f0);
+      if (!activeNote) {
+        for (const lenIdx of lengths) {
+          atoms.push({
+            kind: 'rest',
+            semitone: -1,
+            lenIndex: lenIdx & 0x0f,
+            tempo: activeTempo,
+            octave: -1,
+            envPattern: envState.pattern,
+            envSpeed: envState.speed,
+          });
+        }
+      } else {
+        const { octave, semitone } = pitchToFf1(channel, activeNote.pitch);
+        const isNoteStart = activeNote.startFrame === f0;
+
+        if (isNoteStart) {
+          atoms.push({
+            kind: 'note',
+            semitone,
+            lenIndex: lengths[0] & 0x0f,
+            tempo: activeTempo,
+            octave,
+            envPattern: envState.pattern,
+            envSpeed: envState.speed,
+          });
+
+          for (let k = 1; k < lengths.length; k++) {
+            if (channel === 'tri') {
+              warnings.push({
+                channel,
+                frame: f0,
+                message: 'Triangle note exceeded a single tempo length and was split into re-triggered notes.',
+              });
+              atoms.push({
+                kind: 'note',
+                semitone,
+                lenIndex: lengths[k] & 0x0f,
+                tempo: activeTempo,
+                octave,
+                envPattern: -1,
+                envSpeed: -1,
+              });
+            } else {
+              atoms.push({
+                kind: 'rest',
+                semitone: -1,
+                lenIndex: lengths[k] & 0x0f,
+                tempo: activeTempo,
+                octave: -1,
+                envPattern: envState.pattern,
+                envSpeed: envState.speed,
+              });
+            }
+          }
+        } else if (channel === 'tri') {
+          warnings.push({
+            channel,
+            frame: f0,
+            message: 'Triangle note crossed an event or loop boundary and was re-triggered.',
+          });
+          for (const lenIdx of lengths) {
+            atoms.push({
+              kind: 'note',
+              semitone,
+              lenIndex: lenIdx & 0x0f,
+              tempo: activeTempo,
+              octave,
+              envPattern: -1,
+              envSpeed: -1,
+            });
+          }
+        } else {
+          for (const lenIdx of lengths) {
+            atoms.push({
+              kind: 'rest',
+              semitone: -1,
+              lenIndex: lenIdx & 0x0f,
+              tempo: activeTempo,
+              octave: -1,
+              envPattern: envState.pattern,
+              envSpeed: envState.speed,
+            });
+          }
+        }
+      }
+    }
+
+    segments.push({
+      atoms,
+      userFiniteRepeat,
+      isInfiniteLoopStart,
+    });
+  }
+
+  return emitOptimizedChannelBytes(channel, segments, targetBase, song.loop !== null);
 }
 
 function findCoveringNote(notes: readonly SongNote[], frame: number): SongNote | null {

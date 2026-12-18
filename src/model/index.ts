@@ -50,7 +50,17 @@ export {
   type CompileSongOptions,
   type CompileWarning,
   type CompiledSong,
+  type OptimizationStats,
 } from './compiler.ts';
+
+export {
+  emitOptimizedChannelBytes,
+  pruneRedundantEnvelopeEvents,
+  pruneRedundantTempoEvents,
+  type ChannelSegment,
+  type OptimizedTrackResult,
+  type PlayableAtom,
+} from './optimizer.ts';
 
 export { decompileTracks, type DecompileOptions } from './decompiler.ts';
 

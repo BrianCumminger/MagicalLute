@@ -279,6 +279,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   // Export Hex Dialog elements
   const exportDialog = container.querySelector<HTMLDialogElement>('[data-export-hex-dialog]')!;
   const expCloseBtn = container.querySelector<HTMLButtonElement>('[data-exp-close]')!;
+  const expOptimizeCheck = exportDialog.querySelector<HTMLInputElement>('[data-exp-optimize]')!;
   const expStatusEl = container.querySelector<HTMLElement>('[data-exp-status]')!;
 
   // UI view state
@@ -690,19 +691,47 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         bases[ch] = parseHexAddress(input.value);
       }
 
-      const compiled = compileSong(song, { targetBases: bases });
+      const optimize = expOptimizeCheck.checked;
+      const compiled = compileSong(song, { targetBases: bases, optimize });
+      const opt = compiled.optimization;
       for (const ch of CHANNELS) {
         const ta = exportDialog.querySelector<HTMLTextAreaElement>(`[data-exp-hex="${ch}"]`)!;
         const lenEl = exportDialog.querySelector<HTMLElement>(`[data-exp-len="${ch}"]`)!;
         ta.value = compiled.hex[ch];
-        lenEl.textContent = `(${compiled.tracks[ch].length} B)`;
+
+        const bytesLen = compiled.tracks[ch].length;
+        if (opt) {
+          const saved = Math.max(0, opt.unoptimizedBytes[ch] - bytesLen);
+          const details: string[] = [];
+          if (saved > 0) details.push(`-${saved} B`);
+          if (opt.autoLoopsInserted[ch] > 0) {
+            const count = opt.autoLoopsInserted[ch];
+            details.push(`${count} loop${count === 1 ? '' : 's'}`);
+          }
+          if (opt.infiniteLoopFolded[ch]) details.push('folded $D0');
+          lenEl.textContent =
+            details.length > 0 ? `(${bytesLen} B, ${details.join(', ')})` : `(${bytesLen} B)`;
+        } else {
+          lenEl.textContent = `(${bytesLen} B)`;
+        }
       }
 
       const endNote = song.loop
         ? `Song loops via $D0 (${song.loop.startFrame}f–${song.loop.endFrame}f).`
         : `No loop set — implicit $FF stop appended at frame ${compiled.totalFrames}.`;
+      let optNote = '';
+      if (opt) {
+        const unoptTotal =
+          opt.unoptimizedBytes.sq1 + opt.unoptimizedBytes.sq2 + opt.unoptimizedBytes.tri;
+        const optTotal = opt.optimizedBytes.sq1 + opt.optimizedBytes.sq2 + opt.optimizedBytes.tri;
+        const pct = unoptTotal > 0 ? Math.round((opt.totalSavedBytes / unoptTotal) * 100) : 0;
+        optNote =
+          opt.totalSavedBytes > 0
+            ? ` Optimized: ${unoptTotal} B → ${optTotal} B (saved ${opt.totalSavedBytes} B / ${pct}%).`
+            : ` Optimized: ${optTotal} B (already minimal).`;
+      }
       expStatusEl.classList.remove('is-error');
-      expStatusEl.textContent = `${endNote}${compiled.warnings.length ? ` Warnings: ${compiled.warnings.map((w) => w.message).join(' ')}` : ''}`;
+      expStatusEl.textContent = `${endNote}${optNote}${compiled.warnings.length ? ` Warnings: ${compiled.warnings.map((w) => w.message).join(' ')}` : ''}`;
     } catch (err) {
       expStatusEl.classList.add('is-error');
       expStatusEl.textContent = `Export error: ${err instanceof Error ? err.message : String(err)}`;
@@ -825,6 +854,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   });
 
   expCloseBtn.addEventListener('click', () => exportDialog.close());
+  expOptimizeCheck.addEventListener('change', refreshExportDialog);
 
   exportDialog.querySelectorAll<HTMLInputElement>('[data-exp-base]').forEach((inp) => {
     inp.addEventListener('input', refreshExportDialog);
