@@ -22,7 +22,7 @@ export interface ApuSynthOptions {
 const DEFAULT_FILTER_OPTIONS: OutputFilterOptions = {
   enabled: true,
   highpassHz: 90,
-  lowpassHz: 6000,
+  lowpassHz: 8500,
 };
 
 /**
