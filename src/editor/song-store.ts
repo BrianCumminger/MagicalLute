@@ -5,12 +5,14 @@ import {
   createLoopId,
   createNoteId,
   loadSongFromLocalStorage,
+  removeRedundantSongData,
   saveSongToLocalStorage,
   validateFiniteLoops,
   type ChannelMode,
   type CompiledSong,
   type EnvelopeEventKind,
   type FiniteLoop,
+  type RedundantDataCleanupStats,
   type Song,
   type SongLoop,
   type SongNote,
@@ -330,6 +332,18 @@ export class SongStore {
       },
       true,
     );
+  }
+
+  /**
+   * Removes redundant tempo/envelope events and cleanly combines contiguous identical-pitch
+   * Triangle notes using the optimizer's rules as a single undoable step.
+   */
+  removeRedundantData(): RedundantDataCleanupStats {
+    const { song: cleaned, stats } = removeRedundantSongData(this.song);
+    if (stats.totalChanges > 0) {
+      this.commit(cleaned, true);
+    }
+    return stats;
   }
 
   undo(): boolean {

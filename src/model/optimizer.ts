@@ -1,5 +1,14 @@
+import { LUT_NOTE_LENGTHS } from '../engine/index.ts';
 import type { ChannelId } from '../types/index.ts';
-import type { SquareEnvelopeEvent, TempoEvent } from './song-types.ts';
+import { decomposeDuration } from './durations.ts';
+import {
+  createNoteId,
+  getTempoAtFrame,
+  type Song,
+  type SongNote,
+  type SquareEnvelopeEvent,
+  type TempoEvent,
+} from './song-types.ts';
 
 /**
  * Atomic timed sound event (one FF1 note or rest byte) together with the exact
@@ -123,6 +132,149 @@ export function pruneRedundantEnvelopeEvents(
     }
   }
   return pruned;
+}
+
+export interface RedundantDataCleanupStats {
+  readonly removedTempoEvents: number;
+  readonly removedEnvelopeEvents: number;
+  readonly mergedTriangleNotes: number;
+  readonly totalChanges: number;
+}
+
+/**
+ * Cleans redundant data directly in the editable `Song` model using the same rules as the
+ * export optimizer:
+ * - Removes no-op tempo changes (`pruneRedundantTempoEvents`).
+ * - Removes no-op Sq1/Sq2 envelope pattern & speed changes (`pruneRedundantEnvelopeEvents`).
+ * - Combines contiguous identical-pitch Triangle notes (within the same tempo and loop region)
+ *   whenever they can be cleanly replaced by strictly fewer valid single-length notes.
+ */
+export function removeRedundantSongData(song: Song): {
+  readonly song: Song;
+  readonly stats: RedundantDataCleanupStats;
+} {
+  const prunedTempos = pruneRedundantTempoEvents(song.tempoEvents);
+  const prunedSq1Env = pruneRedundantEnvelopeEvents(song.tracks.sq1.envelopeEvents);
+  const prunedSq2Env = pruneRedundantEnvelopeEvents(song.tracks.sq2.envelopeEvents);
+
+  const removedTempoEvents = Math.max(0, song.tempoEvents.length - prunedTempos.length);
+  const removedEnvelopeEvents =
+    Math.max(0, song.tracks.sq1.envelopeEvents.length - prunedSq1Env.length) +
+    Math.max(0, song.tracks.sq2.envelopeEvents.length - prunedSq2Env.length);
+
+  // Boundaries that Triangle note merging must not cross
+  const stopFrames = new Set<number>([0]);
+  for (const ev of prunedTempos) {
+    if (ev.frame > 0) stopFrames.add(ev.frame);
+  }
+  if (song.loop !== null) {
+    stopFrames.add(song.loop.startFrame);
+    stopFrames.add(song.loop.endFrame);
+  }
+  for (const fl of song.finiteLoops) {
+    stopFrames.add(fl.startFrame);
+    stopFrames.add(fl.endFrame);
+  }
+
+  const { notes: cleanedTriNotes, mergedCount: mergedTriangleNotes } = combineCleanTriangleNotes(
+    song.tracks.tri.notes,
+    prunedTempos,
+    stopFrames,
+  );
+
+  const totalChanges = removedTempoEvents + removedEnvelopeEvents + mergedTriangleNotes;
+  if (totalChanges === 0) {
+    return {
+      song,
+      stats: { removedTempoEvents: 0, removedEnvelopeEvents: 0, mergedTriangleNotes: 0, totalChanges: 0 },
+    };
+  }
+
+  return {
+    song: {
+      ...song,
+      tempoEvents: prunedTempos,
+      tracks: {
+        sq1: {
+          ...song.tracks.sq1,
+          envelopeEvents: prunedSq1Env,
+        },
+        sq2: {
+          ...song.tracks.sq2,
+          envelopeEvents: prunedSq2Env,
+        },
+        tri: {
+          notes: cleanedTriNotes,
+        },
+      },
+    },
+    stats: {
+      removedTempoEvents,
+      removedEnvelopeEvents,
+      mergedTriangleNotes,
+      totalChanges,
+    },
+  };
+}
+
+function combineCleanTriangleNotes(
+  notes: readonly SongNote[],
+  tempoEvents: readonly TempoEvent[],
+  stopFrames: ReadonlySet<number>,
+): { readonly notes: SongNote[]; readonly mergedCount: number } {
+  const sorted = [...notes].sort((a, b) => a.startFrame - b.startFrame);
+  const out: SongNote[] = [];
+  let mergedCount = 0;
+
+  let i = 0;
+  while (i < sorted.length) {
+    // Collect maximal run of directly adjacent same-pitch notes not crossing any stop boundary
+    const run: SongNote[] = [sorted[i]];
+    let j = i + 1;
+    while (j < sorted.length) {
+      const prev = run[run.length - 1];
+      const next = sorted[j];
+      const seam = prev.startFrame + prev.durationFrames;
+      if (next.pitch === prev.pitch && next.startFrame === seam && !stopFrames.has(seam)) {
+        run.push(next);
+        j++;
+      } else {
+        break;
+      }
+    }
+
+    if (run.length >= 2) {
+      const runStart = run[0].startFrame;
+      let runTotal = 0;
+      for (const n of run) runTotal += n.durationFrames;
+
+      const tempo = getTempoAtFrame(tempoEvents, runStart);
+      const lenIndices = decomposeDuration(runTotal, tempo);
+
+      // Only replace the run if decomposing yields strictly fewer valid single-length notes
+      if (lenIndices !== null && lenIndices.length < run.length) {
+        let cursor = runStart;
+        for (let k = 0; k < lenIndices.length; k++) {
+          const dur = LUT_NOTE_LENGTHS[tempo][lenIndices[k]];
+          out.push({
+            id: k === 0 ? run[0].id : createNoteId(),
+            startFrame: cursor,
+            durationFrames: dur,
+            pitch: run[0].pitch,
+          });
+          cursor += dur;
+        }
+        mergedCount += run.length - lenIndices.length;
+        i = j;
+        continue;
+      }
+    }
+
+    for (const n of run) out.push(n);
+    i = j;
+  }
+
+  return { notes: out, mergedCount };
 }
 
 /**

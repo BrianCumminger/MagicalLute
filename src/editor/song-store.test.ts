@@ -143,4 +143,63 @@ describe('SongStore', () => {
     expect(restored.sq1.notes.map((n) => n.id)).toEqual([sq1Note]);
     expect(restored.sq2.notes.map((n) => n.id)).toEqual([sq2Note]);
   });
+
+  it('removes redundant tempo/envelope events and cleanly combines contiguous triangle notes with undo', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Cleanup Test'),
+      persistToStorage: false,
+    });
+    // Redundant tempo events (frame 0 is tempo 5)
+    store.setTempoEvent(16, 5);
+    store.setTempoEvent(48, 2);
+    store.setTempoEvent(72, 2);
+
+    // Redundant envelope events (frame 0 is pattern 0, speed 8)
+    store.setEnvelopeEvent('sq1', 16, 'pattern', 0);
+    store.setEnvelopeEvent('sq1', 32, 'speed', 8);
+    store.setEnvelopeEvent('sq2', 24, 'pattern', 3);
+    store.setEnvelopeEvent('sq2', 40, 'pattern', 3);
+
+    // Contiguous same-pitch Triangle notes:
+    // [0..16) + [16..32) + [32..48) = 48f in Tempo 5 -> merges cleanly to 1 note (48f)!
+    // [48..72) + [72..96) in Tempo 2 ($FB) -> 24f + 24f = 48f (valid in $FB!) -> merges to 1 note (48f)!
+    // [96..160) + [160..224) = 128f in Tempo 2 -> 2 notes (96+32 vs 64+64, NOT fewer) -> stays 2 notes!
+    store.insertNote('tri', 0, 16, 36);
+    store.insertNote('tri', 16, 16, 36);
+    store.insertNote('tri', 32, 16, 36);
+    store.insertNote('tri', 48, 24, 36); // separated from [0..48) by real tempo change at frame 48!
+    store.insertNote('tri', 72, 24, 36);
+    store.insertNote('tri', 96, 64, 43);
+    store.insertNote('tri', 160, 64, 43);
+
+    // Square back-to-back same pitch must NOT merge
+    store.insertNote('sq1', 0, 16, 60);
+    store.insertNote('sq1', 16, 16, 60);
+
+    const stats = store.removeRedundantData();
+    expect(stats.removedTempoEvents).toBe(2);
+    expect(stats.removedEnvelopeEvents).toBe(3);
+    expect(stats.mergedTriangleNotes).toBe(3); // 3->1 (-2) before frame 48, plus 2->1 (-1) at [48..96)
+
+    const song = store.getSnapshot().song;
+    expect(song.tempoEvents).toEqual([
+      { frame: 0, tempoIndex: 5 },
+      { frame: 48, tempoIndex: 2 },
+    ]);
+    expect(song.tracks.sq1.notes).toHaveLength(2);
+    expect(song.tracks.tri.notes.map((n) => [n.startFrame, n.durationFrames, n.pitch])).toEqual([
+      [0, 48, 36],
+      [48, 48, 36],
+      [96, 64, 43],
+      [160, 64, 43],
+    ]);
+
+    // Second run finds nothing more to remove
+    expect(store.removeRedundantData().totalChanges).toBe(0);
+
+    // Single Undo restores all original events & notes
+    expect(store.undo()).toBe(true);
+    expect(store.getSnapshot().song.tracks.tri.notes).toHaveLength(7);
+    expect(store.getSnapshot().song.tempoEvents).toHaveLength(4);
+  });
 });

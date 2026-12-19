@@ -949,6 +949,28 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       setUtilitiesMenuOpen(false);
       if (action === 'swap-sq1-sq2') {
         store.swapSquareChannels();
+      } else if (action === 'remove-redundant-data') {
+        const stats = store.removeRedundantData();
+        statusEl.classList.remove('is-error');
+        if (stats.totalChanges === 0) {
+          statusEl.textContent = 'No redundant tempo, envelope, or triangle note data found.';
+        } else {
+          const parts: string[] = [];
+          if (stats.removedTempoEvents > 0) {
+            parts.push(`${stats.removedTempoEvents} tempo event${stats.removedTempoEvents === 1 ? '' : 's'}`);
+          }
+          if (stats.removedEnvelopeEvents > 0) {
+            parts.push(
+              `${stats.removedEnvelopeEvents} envelope event${stats.removedEnvelopeEvents === 1 ? '' : 's'}`,
+            );
+          }
+          if (stats.mergedTriangleNotes > 0) {
+            parts.push(
+              `${stats.mergedTriangleNotes} merged triangle note${stats.mergedTriangleNotes === 1 ? '' : 's'}`,
+            );
+          }
+          statusEl.textContent = `Cleaned redundant data: removed ${parts.join(', ')} (Ctrl+Z to undo)`;
+        }
       } else if (action === 'write-ff1-rom') {
         clearHoverState();
         refreshRomDialog();

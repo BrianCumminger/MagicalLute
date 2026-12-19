@@ -57,9 +57,11 @@ export {
   emitOptimizedChannelBytes,
   pruneRedundantEnvelopeEvents,
   pruneRedundantTempoEvents,
+  removeRedundantSongData,
   type ChannelSegment,
   type OptimizedTrackResult,
   type PlayableAtom,
+  type RedundantDataCleanupStats,
 } from './optimizer.ts';
 
 export { decompileTracks, type DecompileOptions } from './decompiler.ts';

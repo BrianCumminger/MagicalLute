@@ -1660,11 +1660,6 @@
         },
         {
           "frame": 256,
-          "kind": "pattern",
-          "value": 12
-        },
-        {
-          "frame": 256,
           "kind": "speed",
           "value": 3
         },
@@ -1680,61 +1675,11 @@
         },
         {
           "frame": 1024,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 1024,
-          "kind": "speed",
-          "value": 3
-        },
-        {
-          "frame": 1152,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 1152,
-          "kind": "speed",
-          "value": 3
-        },
-        {
-          "frame": 1280,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 1280,
-          "kind": "speed",
-          "value": 3
-        },
-        {
-          "frame": 1408,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 1408,
           "kind": "speed",
           "value": 3
         },
         {
           "frame": 1536,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 1536,
-          "kind": "speed",
-          "value": 8
-        },
-        {
-          "frame": 1792,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 1792,
           "kind": "speed",
           "value": 8
         }
@@ -2363,13 +2308,7 @@
         {
           "id": "n_a1f6e4bf_3296",
           "startFrame": 1760,
-          "durationFrames": 32,
-          "pitch": 45
-        },
-        {
-          "id": "n_a1f6e4bf_3297",
-          "startFrame": 1792,
-          "durationFrames": 32,
+          "durationFrames": 64,
           "pitch": 45
         },
         {
