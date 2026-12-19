@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "title": "MarioGameover",
+  "barFrames": 64,
+  "barOffsetFrames": 0,
+  "beatDivisions": 4,
+  "channelModes": {
+    "sq1": "enabled",
+    "sq2": "enabled",
+    "tri": "enabled"
+  },
+  "tempoEvents": [
+    {
+      "frame": 0,
+      "tempoIndex": 5
+    }
+  ],
+  "finiteLoops": [],
+  "loop": {
+    "startFrame": 306,
+    "endFrame": 498
+  },
+  "tracks": {
+    "sq1": {
+      "notes": [
+        {
+          "id": "n_844da912_1171",
+          "startFrame": 0,
+          "durationFrames": 24,
+          "pitch": 64
+        },
+        {
+          "id": "n_844da912_1172",
+          "startFrame": 36,
+          "durationFrames": 24,
+          "pitch": 60
+        },
+        {
+          "id": "n_844da912_1173",
+          "startFrame": 72,
+          "durationFrames": 24,
+          "pitch": 55
+        },
+        {
+          "id": "n_844da912_1174",
+          "startFrame": 96,
+          "durationFrames": 48,
+          "pitch": 65
+        },
+        {
+          "id": "n_844da912_1175",
+          "startFrame": 228,
+          "durationFrames": 12,
+          "pitch": 64
+        },
+        {
+          "id": "n_844da912_1176",
+          "startFrame": 240,
+          "durationFrames": 12,
+          "pitch": 62
+        },
+        {
+          "id": "n_844da912_1177",
+          "startFrame": 252,
+          "durationFrames": 48,
+          "pitch": 64
+        }
+      ],
+      "envelopeEvents": [
+        {
+          "frame": 0,
+          "kind": "pattern",
+          "value": 0
+        },
+        {
+          "frame": 0,
+          "kind": "speed",
+          "value": 12
+        },
+        {
+          "frame": 300,
+          "kind": "pattern",
+          "value": 0
+        },
+        {
+          "frame": 300,
+          "kind": "speed",
+          "value": 9
+        }
+      ]
+    },
+    "sq2": {
+      "notes": [
+        {
+          "id": "n_844da912_1178",
+          "startFrame": 0,
+          "durationFrames": 24,
+          "pitch": 72
+        },
+        {
+          "id": "n_844da912_1179",
+          "startFrame": 36,
+          "durationFrames": 24,
+          "pitch": 67
+        },
+        {
+          "id": "n_844da912_1180",
+          "startFrame": 72,
+          "durationFrames": 24,
+          "pitch": 64
+        },
+        {
+          "id": "n_844da912_1181",
+          "startFrame": 96,
+          "durationFrames": 12,
+          "pitch": 69
+        },
+        {
+          "id": "n_844da912_1182",
+          "startFrame": 114,
+          "durationFrames": 12,
+          "pitch": 71
+        },
+        {
+          "id": "n_844da912_1183",
+          "startFrame": 132,
+          "durationFrames": 12,
+          "pitch": 69
+        },
+        {
+          "id": "n_844da912_1184",
+          "startFrame": 150,
+          "durationFrames": 24,
+          "pitch": 68
+        },
+        {
+          "id": "n_844da912_1185",
+          "startFrame": 174,
+          "durationFrames": 24,
+          "pitch": 70
+        },
+        {
+          "id": "n_844da912_1186",
+          "startFrame": 198,
+          "durationFrames": 24,
+          "pitch": 68
+        },
+        {
+          "id": "n_844da912_1187",
+          "startFrame": 228,
+          "durationFrames": 24,
+          "pitch": 67
+        }
+      ],
+      "envelopeEvents": [
+        {
+          "frame": 0,
+          "kind": "pattern",
+          "value": 0
+        },
+        {
+          "frame": 0,
+          "kind": "speed",
+          "value": 12
+        }
+      ]
+    },
+    "tri": {
+      "notes": [
+        {
+          "id": "n_844da912_1188",
+          "startFrame": 0,
+          "durationFrames": 12,
+          "pitch": 55
+        },
+        {
+          "id": "n_844da912_1189",
+          "startFrame": 36,
+          "durationFrames": 12,
+          "pitch": 52
+        },
+        {
+          "id": "n_844da912_1190",
+          "startFrame": 72,
+          "durationFrames": 24,
+          "pitch": 48
+        },
+        {
+          "id": "n_844da912_1191",
+          "startFrame": 96,
+          "durationFrames": 48,
+          "pitch": 53
+        },
+        {
+          "id": "n_844da912_1192",
+          "startFrame": 144,
+          "durationFrames": 6,
+          "pitch": 53
+        },
+        {
+          "id": "n_844da912_1193",
+          "startFrame": 150,
+          "durationFrames": 24,
+          "pitch": 49
+        },
+        {
+          "id": "n_844da912_1194",
+          "startFrame": 174,
+          "durationFrames": 48,
+          "pitch": 49
+        },
+        {
+          "id": "n_844da912_1195",
+          "startFrame": 222,
+          "durationFrames": 6,
+          "pitch": 49
+        },
+        {
+          "id": "n_844da912_1196",
+          "startFrame": 228,
+          "durationFrames": 48,
+          "pitch": 48
+        },
+        {
+          "id": "n_844da912_1197",
+          "startFrame": 276,
+          "durationFrames": 24,
+          "pitch": 48
+        },
+        {
+          "id": "n_844da912_1198",
+          "startFrame": 300,
+          "durationFrames": 6,
+          "pitch": 48
+        }
+      ]
+    }
+  }
+}
