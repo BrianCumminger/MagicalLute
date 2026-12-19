@@ -996,5 +996,5 @@ function formatBytesAsHex(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i++) {
     parts.push(formatHexByte(bytes[i]));
   }
-  return parts.join(' ');
+  return parts.join('');
 }

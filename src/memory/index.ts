@@ -12,7 +12,14 @@ export {
   parseHexBytes,
 } from './hex-parser.ts';
 
-export { detectTrailingLoopBaseAddress, rebaseTrackPointers } from './relocate.ts';
+export {
+  detectTrailingLoopBaseAddress,
+  findOutOfBoundsLoopPointers,
+  findTrackAddressOverlaps,
+  rebaseTrackPointers,
+  type OutOfBoundsLoopPointer,
+  type TrackRangeOverlap,
+} from './relocate.ts';
 
 export {
   CHANNEL_SLOT_SIZE,

@@ -13,6 +13,8 @@ import {
   readSongTablePointers,
   rebaseTrackPointers,
   detectTrailingLoopBaseAddress,
+  findOutOfBoundsLoopPointers,
+  findTrackAddressOverlaps,
 } from './index.ts';
 
 describe('VirtualMemory', () => {
@@ -175,5 +177,48 @@ describe('track pointer rebasing & fixed-slot loading', () => {
     expect(
       detectTrailingLoopBaseAddress(Uint8Array.from([0xf8, 0xd0, 0x00, 0x00])),
     ).toBeNull();
+  });
+
+  it('detects $D0-$D7 loop pointers targeting addresses outside [base, base + length)', () => {
+    // 9-byte track at $8100..$8108:
+    // $F8 $D0 (env speed arg $D0 must be skipped!), $05, $D1 $02 $81 (valid: $8102), $D0 $00 $80 (OOB: $8000)
+    const track = Uint8Array.from([
+      0xf8, 0xd0,
+      0x05,
+      0xd1, 0x02, 0x81,
+      0xd0, 0x00, 0x80,
+    ]);
+
+    expect(findOutOfBoundsLoopPointers(track, 0x8100)).toEqual([
+      { opcodeOffset: 6, opcode: 0xd0, targetAddress: 0x8000 },
+    ]);
+
+    const validTrack = Uint8Array.from([0xfe, 0xd9, 0x05, 0xd1, 0x02, 0x81, 0xd0, 0x00, 0x81]);
+    expect(findOutOfBoundsLoopPointers(validTrack, 0x8100)).toEqual([]);
+    expect(findOutOfBoundsLoopPointers(validTrack, 0x8600)).toHaveLength(2);
+  });
+
+  it('detects overlapping track address ranges while ignoring adjacent or empty tracks', () => {
+    // Directly adjacent ($8100..$85FF and $8600..$8AFF) -> no overlap
+    expect(
+      findTrackAddressOverlaps([
+        { id: 'sq1', base: 0x8100, length: 0x500 },
+        { id: 'sq2', base: 0x8600, length: 0x500 },
+        { id: 'tri', base: 0x8b00, length: 0 },
+      ]),
+    ).toEqual([]);
+
+    // sq1 spills 1 byte into sq2 ($8100..$8600 overlaps $8600..$863F)
+    const overlaps = findTrackAddressOverlaps([
+      { id: 'sq1', base: 0x8100, length: 0x501 },
+      { id: 'sq2', base: 0x8600, length: 0x40 },
+      { id: 'tri', base: 0x8b00, length: 0x20 },
+    ]);
+    expect(overlaps).toEqual([
+      {
+        first: { id: 'sq1', start: 0x8100, endInclusive: 0x8600 },
+        second: { id: 'sq2', start: 0x8600, endInclusive: 0x863f },
+      },
+    ]);
   });
 });

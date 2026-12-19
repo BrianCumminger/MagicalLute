@@ -21,7 +21,10 @@ import { NTSC_FRAME_RATE } from '../../engine/index.ts';
 import {
   DEFAULT_CHANNEL_BASE,
   detectTrailingLoopBaseAddress,
+  findOutOfBoundsLoopPointers,
+  findTrackAddressOverlaps,
   formatHexAddress,
+  formatHexByte,
   loadHexTracks,
   parseHexAddress,
   parseHexBytes,
@@ -286,6 +289,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const expCloseBtn = container.querySelector<HTMLButtonElement>('[data-exp-close]')!;
   const expOptimizeCheck = exportDialog.querySelector<HTMLInputElement>('[data-exp-optimize]')!;
   const expStatusEl = container.querySelector<HTMLElement>('[data-exp-status]')!;
+  const expWarningEl = exportDialog.querySelector<HTMLElement>('[data-exp-warning]')!;
 
   // Write to FF1 ROM Dialog elements
   const romDialog = container.querySelector<HTMLDialogElement>('[data-rom-dialog]')!;
@@ -698,6 +702,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     return null;
   }
 
+  const CHANNEL_DISPLAY_NAME: Record<ChannelId, string> = {
+    sq1: 'Square 1',
+    sq2: 'Square 2',
+    tri: 'Triangle',
+  };
+
   function refreshExportDialog(): void {
     const song = getSong();
     const bases = {
@@ -706,11 +716,22 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       tri: DEFAULT_CHANNEL_BASE.tri,
     };
 
+    const baseInputs: Record<ChannelId, HTMLInputElement> = {
+      sq1: exportDialog.querySelector<HTMLInputElement>('[data-exp-base="sq1"]')!,
+      sq2: exportDialog.querySelector<HTMLInputElement>('[data-exp-base="sq2"]')!,
+      tri: exportDialog.querySelector<HTMLInputElement>('[data-exp-base="tri"]')!,
+    };
+    for (const ch of CHANNELS) {
+      baseInputs[ch].classList.remove('is-invalid');
+    }
+
+    let parseFailedChannel: ChannelId | null = null;
     try {
       for (const ch of CHANNELS) {
-        const input = exportDialog.querySelector<HTMLInputElement>(`[data-exp-base="${ch}"]`)!;
-        bases[ch] = parseHexAddress(input.value);
+        parseFailedChannel = ch;
+        bases[ch] = parseHexAddress(baseInputs[ch].value);
       }
+      parseFailedChannel = null;
 
       const optimize = expOptimizeCheck.checked;
       const compiled = compileSong(song, { targetBases: bases, optimize });
@@ -739,6 +760,34 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         }
       }
 
+      // Check for overlapping address ranges or $FFFF overflow across non-empty tracks
+      const overlaps = findTrackAddressOverlaps(
+        CHANNELS.map((ch) => ({
+          id: ch,
+          base: bases[ch],
+          length: compiled.tracks[ch].length,
+        })),
+      );
+      const addrWarnings: string[] = [];
+      for (const ov of overlaps) {
+        const c1 = ov.first.id as ChannelId;
+        const c2 = ov.second.id as ChannelId;
+        baseInputs[c1].classList.add('is-invalid');
+        baseInputs[c2].classList.add('is-invalid');
+        addrWarnings.push(
+          `${CHANNEL_DISPLAY_NAME[c1]} ($${formatHexAddress(ov.first.start)}–$${formatHexAddress(ov.first.endInclusive)}) overlaps ${CHANNEL_DISPLAY_NAME[c2]} ($${formatHexAddress(ov.second.start)}–$${formatHexAddress(ov.second.endInclusive)})`,
+        );
+      }
+      for (const ch of CHANNELS) {
+        const len = compiled.tracks[ch].length;
+        if (len > 0 && bases[ch] + len > 0x10000) {
+          baseInputs[ch].classList.add('is-invalid');
+          addrWarnings.push(
+            `${CHANNEL_DISPLAY_NAME[ch]} overflows $FFFF ($${formatHexAddress(bases[ch])} + ${len} B)`,
+          );
+        }
+      }
+
       const endNote = song.loop
         ? `Song loops via $D0 (${song.loop.startFrame}f–${song.loop.endFrame}f).`
         : `No loop set — implicit $FF stop appended at frame ${compiled.totalFrames}.`;
@@ -753,11 +802,29 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
             ? ` Optimized: ${unoptTotal} B → ${optTotal} B (saved ${opt.totalSavedBytes} B / ${pct}%).`
             : ` Optimized: ${optTotal} B (already minimal).`;
       }
+
       expStatusEl.classList.remove('is-error');
-      expStatusEl.textContent = `${endNote}${optNote}${compiled.warnings.length ? ` Warnings: ${compiled.warnings.map((w) => w.message).join(' ')}` : ''}`;
+      expStatusEl.textContent = `${endNote}${optNote}`;
+
+      const warningLines: string[] = [];
+      for (const w of addrWarnings) {
+        warningLines.push(`Overlap warning: ${w}.`);
+      }
+      for (const w of compiled.warnings) {
+        warningLines.push(`Warning (${CHANNEL_DISPLAY_NAME[w.channel]} @ ${w.frame}f): ${w.message}`);
+      }
+      if (warningLines.length > 0) {
+        expWarningEl.hidden = false;
+        expWarningEl.textContent = warningLines.join('\n');
+      } else {
+        expWarningEl.hidden = true;
+      }
     } catch (err) {
-      expStatusEl.classList.add('is-error');
-      expStatusEl.textContent = `Export error: ${err instanceof Error ? err.message : String(err)}`;
+      if (parseFailedChannel) {
+        baseInputs[parseFailedChannel].classList.add('is-invalid');
+      }
+      expWarningEl.hidden = false;
+      expWarningEl.textContent = `Export error: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
@@ -809,8 +876,66 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     });
   });
 
+  function validateImportLoopBounds(): void {
+    const warnings: string[] = [];
+
+    for (const ch of CHANNELS) {
+      const baseInp = importDialog.querySelector<HTMLInputElement>(`[data-imp-base="${ch}"]`)!;
+      const hexTa = importDialog.querySelector<HTMLTextAreaElement>(`[data-imp-hex="${ch}"]`)!;
+      const rawHex = hexTa.value.trim();
+
+      if (rawHex.length === 0) {
+        baseInp.classList.remove('is-invalid');
+        continue;
+      }
+
+      let bytes: Uint8Array;
+      try {
+        bytes = parseHexBytes(rawHex);
+      } catch {
+        // Ignore partial/invalid hex while user is still typing
+        baseInp.classList.remove('is-invalid');
+        continue;
+      }
+
+      if (bytes.length === 0) {
+        baseInp.classList.remove('is-invalid');
+        continue;
+      }
+
+      let baseAddr: number;
+      try {
+        baseAddr = parseHexAddress(baseInp.value);
+      } catch {
+        baseInp.classList.add('is-invalid');
+        warnings.push(`${CHANNEL_DISPLAY_NAME[ch]}: invalid base address.`);
+        continue;
+      }
+
+      const oob = findOutOfBoundsLoopPointers(bytes, baseAddr);
+      if (oob.length > 0) {
+        baseInp.classList.add('is-invalid');
+        const first = oob[0];
+        const endAddr = Math.min(0xffff, baseAddr + bytes.length - 1);
+        const extra = oob.length > 1 ? ` (+${oob.length - 1} more)` : '';
+        warnings.push(
+          `${CHANNEL_DISPLAY_NAME[ch]}: $${formatHexByte(first.opcode)} loop targets $${formatHexAddress(first.targetAddress)}, outside track range $${formatHexAddress(baseAddr)}–$${formatHexAddress(endAddr)}${extra}.`,
+        );
+      } else {
+        baseInp.classList.remove('is-invalid');
+      }
+    }
+
+    if (warnings.length > 0) {
+      impStatusEl.hidden = false;
+      impStatusEl.textContent = warnings.map((w) => `Warning: ${w}`).join('\n');
+    } else {
+      impStatusEl.hidden = true;
+    }
+  }
+
   openImportHexBtn.addEventListener('click', () => {
-    impStatusEl.hidden = true;
+    validateImportLoopBounds();
     importDialog.showModal();
   });
 
@@ -821,19 +946,22 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     baseInp.addEventListener('input', () => {
       const defaultHex = formatHexAddress(DEFAULT_CHANNEL_BASE[ch]);
       importBaseUserEdited[ch] = baseInp.value.trim().toUpperCase() !== defaultHex;
+      validateImportLoopBounds();
     });
 
     hexTa.addEventListener('input', () => {
-      if (importBaseUserEdited[ch]) return;
-      try {
-        const bytes = parseHexBytes(hexTa.value);
-        const detected = detectTrailingLoopBaseAddress(bytes);
-        if (detected !== null) {
-          baseInp.value = formatHexAddress(detected);
+      if (!importBaseUserEdited[ch]) {
+        try {
+          const bytes = parseHexBytes(hexTa.value);
+          const detected = detectTrailingLoopBaseAddress(bytes);
+          if (detected !== null) {
+            baseInp.value = formatHexAddress(detected);
+          }
+        } catch {
+          // Ignore partial/invalid hex while user is still editing.
         }
-      } catch {
-        // Ignore partial/invalid hex while user is still editing.
       }
+      validateImportLoopBounds();
     });
   }
 

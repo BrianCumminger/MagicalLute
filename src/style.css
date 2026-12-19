@@ -353,6 +353,12 @@ code {
   border-color: var(--border-focus);
 }
 
+.ui-field.is-invalid,
+.ui-field.is-invalid:focus {
+  border-color: #ef4b5b;
+  box-shadow: 0 0 0 1px rgba(239, 75, 91, 0.55);
+}
+
 .ui-field:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -390,6 +396,7 @@ code {
   resize: vertical;
   padding: 0.55rem 0.65rem;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================
@@ -846,6 +853,16 @@ code {
 
 .daw-dialog-wide {
   width: min(760px, 94vw);
+  overflow: visible;
+}
+
+.dialog-warning-pane {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -1px;
+  right: -1px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  white-space: pre-line;
 }
 
 .daw-dialog-env {

@@ -471,13 +471,13 @@
           <textarea rows="6" class="ui-field field-textarea" spellcheck="false" data-imp-hex="tri"></textarea>
         </div>
       </div>
-      <div class="ui-surface ui-surface-inset status-box" data-imp-status hidden></div>
       <div class="dialog-actions">
         <span class="dialog-spacer"></span>
         <button type="button" class="btn btn-sm" data-imp-cancel>Cancel</button>
         <button type="submit" class="btn btn-sm btn-primary">Import Song</button>
       </div>
     </form>
+    <div class="ui-surface status-box is-error dialog-warning-pane" data-imp-status hidden></div>
   </dialog>
 
   <!-- Modal 4: Export Compiled FF1 Hex -->
@@ -539,6 +539,7 @@
         <button type="button" class="btn btn-sm btn-primary" data-exp-close>Close</button>
       </div>
     </div>
+    <div class="ui-surface status-box is-error dialog-warning-pane" data-exp-warning hidden></div>
   </dialog>
 
   <!-- Modal 5: Write Current Song to FF1 NES ROM -->

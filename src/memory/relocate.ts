@@ -79,3 +79,83 @@ export function detectTrailingLoopBaseAddress(bytes: Uint8Array): number | null 
   const target = bytes[lastOpIndex + 1] | (bytes[lastOpIndex + 2] << 8);
   return (target & 0xff) === 0 ? target : null;
 }
+
+export interface OutOfBoundsLoopPointer {
+  /** Byte offset of the $D0-$D7 opcode within the track. */
+  readonly opcodeOffset: number;
+  /** Loop opcode byte ($D0-$D7). */
+  readonly opcode: number;
+  /** Absolute 16-bit target address read from the bytecode. */
+  readonly targetAddress: number;
+}
+
+/**
+ * Scans an FF1 track byte stream and returns any `$D0-$D7` loop whose 16-bit target
+ * falls outside `[baseAddress, baseAddress + bytes.length)`. Properly skips `$F8`'s
+ * 1-byte envelope speed argument.
+ */
+export function findOutOfBoundsLoopPointers(
+  bytes: Uint8Array,
+  baseAddress: number,
+): OutOfBoundsLoopPointer[] {
+  if (bytes.length === 0) return [];
+
+  const start = baseAddress & 0xffff;
+  const endExclusive = start + bytes.length;
+  const issues: OutOfBoundsLoopPointer[] = [];
+
+  let i = 0;
+  while (i < bytes.length) {
+    const op = bytes[i];
+    if (op >= 0xd0 && op <= 0xd7) {
+      if (i + 2 < bytes.length) {
+        const target = bytes[i + 1] | (bytes[i + 2] << 8);
+        if (target < start || target >= endExclusive) {
+          issues.push({ opcodeOffset: i, opcode: op, targetAddress: target });
+        }
+      }
+      i += 3;
+    } else if (op === 0xf8) {
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+
+  return issues;
+}
+
+export interface TrackRangeOverlap {
+  readonly first: { readonly id: string; readonly start: number; readonly endInclusive: number };
+  readonly second: { readonly id: string; readonly start: number; readonly endInclusive: number };
+}
+
+/**
+ * Checks a set of named track byte ranges `[base, base + length)` and returns every
+ * overlapping pair (ignoring empty 0-byte tracks).
+ */
+export function findTrackAddressOverlaps(
+  tracks: readonly { readonly id: string; readonly base: number; readonly length: number }[],
+): TrackRangeOverlap[] {
+  const nonEmpty = tracks.filter((t) => t.length > 0);
+  const overlaps: TrackRangeOverlap[] = [];
+
+  for (let i = 0; i < nonEmpty.length; i++) {
+    const a = nonEmpty[i];
+    const aStart = a.base & 0xffff;
+    const aEnd = aStart + a.length;
+    for (let j = i + 1; j < nonEmpty.length; j++) {
+      const b = nonEmpty[j];
+      const bStart = b.base & 0xffff;
+      const bEnd = bStart + b.length;
+      if (aStart < bEnd && bStart < aEnd) {
+        overlaps.push({
+          first: { id: a.id, start: aStart, endInclusive: Math.min(0xffff, aEnd - 1) },
+          second: { id: b.id, start: bStart, endInclusive: Math.min(0xffff, bEnd - 1) },
+        });
+      }
+    }
+  }
+
+  return overlaps;
+}
