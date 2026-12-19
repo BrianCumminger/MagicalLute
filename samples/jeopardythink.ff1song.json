@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "JeopardyThink",
-  "barFrames": 64,
+  "barFrames": 120,
   "barOffsetFrames": 0,
   "beatDivisions": 4,
   "channelModes": {
