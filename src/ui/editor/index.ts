@@ -92,6 +92,7 @@ import {
 const RETURN_ON_PAUSE_STORAGE_KEY = 'ff1-music-editor:return-on-pause';
 const EVENTS_DRAWER_STORAGE_KEY = 'ff1-music-editor:events-drawer-expanded';
 const LENGTH_MODE_STORAGE_KEY = 'ff1-music-editor:length-display-mode';
+const VOLUME_STORAGE_KEY = 'ff1-music-editor:master-volume';
 
 type EditorTool = 'insert' | 'select' | 'erase';
 type LengthDisplayMode = 'frames' | 'relative';
@@ -170,6 +171,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const utilityActionBtns = Array.from(
     container.querySelectorAll<HTMLButtonElement>('[data-utility-action]'),
   );
+  const volumeSlider = container.querySelector<HTMLInputElement>('[data-volume-slider]')!;
+  const volumeReadout = container.querySelector<HTMLElement>('[data-volume-readout]')!;
 
   const copyBtn = container.querySelector<HTMLButtonElement>('[data-action="copy"]')!;
   const pasteBtn = container.querySelector<HTMLButtonElement>('[data-action="paste"]')!;
@@ -210,6 +213,38 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const speedSelect = container.querySelector<HTMLSelectElement>('[data-speed-select]')!;
   const returnOnPauseCheck = container.querySelector<HTMLInputElement>('[data-return-on-pause]')!;
   const toggleEventsRowBtn = container.querySelector<HTMLButtonElement>('[data-action="toggle-events-row"]')!;
+
+  // Restore persisted master volume (quadratic gain curve so 70% ≈ 0.49 gain, 0% = silent, 100% = full)
+  function applyMasterVolume(percent: number, persist = true): void {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    volumeSlider.value = String(clamped);
+    volumeReadout.textContent = `${clamped}%`;
+    const norm = clamped / 100;
+    apu.setMasterGain(norm * norm);
+    if (persist) {
+      try {
+        window.localStorage.setItem(VOLUME_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  }
+
+  let initialVolume = 70;
+  try {
+    const savedVol = window.localStorage.getItem(VOLUME_STORAGE_KEY);
+    if (savedVol !== null) {
+      const parsed = Number.parseInt(savedVol, 10);
+      if (Number.isFinite(parsed)) initialVolume = parsed;
+    }
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+  applyMasterVolume(initialVolume, false);
+
+  volumeSlider.addEventListener('input', () => {
+    applyMasterVolume(Number.parseInt(volumeSlider.value, 10) || 0);
+  });
 
   // Restore persisted "Return on Pause" preference
   try {

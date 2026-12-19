@@ -624,6 +624,18 @@ code {
   width: 84px;
 }
 
+.volume-slider {
+  width: 92px;
+}
+
+.volume-readout {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  min-width: 2.3rem;
+  text-align: right;
+}
+
 .mono-pill {
   font-family: var(--font-mono);
   font-size: 0.8rem;
