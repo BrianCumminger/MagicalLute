@@ -332,6 +332,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   let hoveredKeyPitch: number | null = null;
   let eventHits: EventChipHit[] = [];
   let drag: DragInteraction = { kind: 'none' };
+  let dragClientX = 0;
+  let dragClientY = 0;
+  let autoScrollRafId: number | null = null;
+  let autoScrollLastTs = 0;
   let lastTempoForToolbar = -1;
   let lastBarForToolbar = -1;
   let lastSubdivisionsForToolbar = -1;
@@ -1588,6 +1592,92 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   });
 
+  function stopMarqueeAutoScroll(): void {
+    if (autoScrollRafId !== null) {
+      window.cancelAnimationFrame(autoScrollRafId);
+      autoScrollRafId = null;
+    }
+  }
+
+  function updateMarqueeFromClientPoint(): void {
+    if (drag.kind !== 'marquee') return;
+    const rect = rollCanvas.getBoundingClientRect();
+    const x = dragClientX - rect.left;
+    const y = dragClientY - rect.top;
+    const rawFrame = xToFrame(x, scrollX, pxPerFrame);
+    const pitch = rowYToPitch(y + scrollY);
+    marquee = {
+      startFrame: drag.startFrame,
+      endFrame: rawFrame,
+      minPitch: Math.min(drag.startPitch, pitch),
+      maxPitch: Math.max(drag.startPitch, pitch),
+    };
+  }
+
+  function stepMarqueeAutoScroll(ts: number): void {
+    if (drag.kind !== 'marquee') {
+      autoScrollRafId = null;
+      return;
+    }
+    const dt = autoScrollLastTs > 0 ? Math.min(0.05, Math.max(0, (ts - autoScrollLastTs) / 1000)) : 0;
+    autoScrollLastTs = ts;
+
+    if (dt > 0) {
+      const rect = rollCanvas.getBoundingClientRect();
+      const x = dragClientX - rect.left;
+      const y = dragClientY - rect.top;
+      const prevX = scrollX;
+      const prevY = scrollY;
+
+      const edgeY = 28;
+      if (y < edgeY) {
+        const over = edgeY - y;
+        scrollY -= Math.min(720, 80 + over * 6.5) * dt;
+      } else if (y > rect.height - edgeY) {
+        const over = y - (rect.height - edgeY);
+        scrollY += Math.min(720, 80 + over * 6.5) * dt;
+      }
+
+      const edgeX = 32;
+      if (x < edgeX) {
+        const over = edgeX - x;
+        scrollX -= Math.min(900, 100 + over * 8) * dt;
+      } else if (x > rect.width - edgeX) {
+        const over = x - (rect.width - edgeX);
+        scrollX += Math.min(900, 100 + over * 8) * dt;
+      }
+
+      clampScroll();
+      if (scrollX !== prevX || scrollY !== prevY) {
+        updateMarqueeFromClientPoint();
+        redrawAll();
+      }
+    }
+
+    autoScrollRafId = window.requestAnimationFrame(stepMarqueeAutoScroll);
+  }
+
+  function startMarqueeSelection(
+    startFrame: number,
+    startPitch: number,
+    clientX: number,
+    clientY: number,
+  ): void {
+    dragClientX = clientX;
+    dragClientY = clientY;
+    drag = { kind: 'marquee', startFrame, startPitch };
+    marquee = {
+      startFrame,
+      endFrame: startFrame,
+      minPitch: startPitch,
+      maxPitch: startPitch,
+    };
+    stopMarqueeAutoScroll();
+    autoScrollLastTs = 0;
+    autoScrollRafId = window.requestAnimationFrame(stepMarqueeAutoScroll);
+    redrawAll();
+  }
+
   // ---- Piano Roll Canvas Interactions ----
   rollCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1645,9 +1735,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (e.shiftKey && activeTool === 'insert') {
       selectedNoteIds.clear();
       syncSelectionButtons();
-      drag = { kind: 'marquee', startFrame: rawFrame, startPitch: pitch };
-      marquee = { startFrame: rawFrame, endFrame: rawFrame, minPitch: pitch, maxPitch: pitch };
-      redrawAll();
+      startMarqueeSelection(rawFrame, pitch, e.clientX, e.clientY);
       return;
     }
 
@@ -1693,9 +1781,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       } else {
         if (!e.shiftKey) selectedNoteIds.clear();
         syncSelectionButtons();
-        drag = { kind: 'marquee', startFrame: rawFrame, startPitch: pitch };
-        marquee = { startFrame: rawFrame, endFrame: rawFrame, minPitch: pitch, maxPitch: pitch };
-        redrawAll();
+        startMarqueeSelection(rawFrame, pitch, e.clientX, e.clientY);
       }
       return;
     }
@@ -1869,12 +1955,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
 
     if (drag.kind === 'marquee') {
-      marquee = {
-        startFrame: drag.startFrame,
-        endFrame: rawFrame,
-        minPitch: Math.min(drag.startPitch, pitch),
-        maxPitch: Math.max(drag.startPitch, pitch),
-      };
+      dragClientX = e.clientX;
+      dragClientY = e.clientY;
+      updateMarqueeFromClientPoint();
       redrawAll();
       return;
     }
@@ -1966,6 +2049,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   function onWindowMouseUp(): void {
     draggingHScroll = false;
+    stopMarqueeAutoScroll();
     const finished = drag;
     drag = { kind: 'none' };
 
@@ -2035,6 +2119,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
     if (e.key === 'Escape' && (drag.kind !== 'none' || marquee !== null)) {
       e.preventDefault();
+      stopMarqueeAutoScroll();
       if (drag.kind === 'insert-drag') {
         selectedNoteIds.clear();
         syncSelectionButtons();
@@ -2126,7 +2211,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       state.status === 'playing' &&
       followCheck.checked &&
       !draggingHScroll &&
-      drag.kind !== 'pan'
+      drag.kind !== 'pan' &&
+      drag.kind !== 'marquee'
     ) {
       const viewW = rollWrap.clientWidth || 600;
       const px = frameToX(playheadFrame, scrollX, pxPerFrame);
@@ -2149,6 +2235,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   function onWindowBlur(): void {
     draggingHScroll = false;
+    stopMarqueeAutoScroll();
     if (drag.kind !== 'none' || marquee !== null) {
       if (drag.kind === 'insert-drag') {
         selectedNoteIds.clear();
@@ -2180,6 +2267,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   syncUiFromStore();
 
   return () => {
+    stopMarqueeAutoScroll();
     unsubStore();
     unsubTransport();
     resizeObserver.disconnect();
