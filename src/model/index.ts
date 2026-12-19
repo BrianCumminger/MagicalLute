@@ -78,6 +78,25 @@ export {
 } from './tempo-finder.ts';
 
 export {
+  DEFAULT_ROM_STORAGE_KEY,
+  FF1_BANK_0D_PRG_OFFSET,
+  FF1_INES_HEADER_SIZE,
+  FF1_SCORE_DATA_CPU_BASE,
+  FF1_SCORE_DATA_MAX_BYTES,
+  FF1_SCORE_TABLE_BYTES,
+  FF1_SCORE_TABLE_CPU_BASE,
+  FF1_SONG_SLOT_COUNT,
+  RomPatchError,
+  clearBaseRomFromLocalStorage,
+  detectFf1RomHeaderSize,
+  loadBaseRomFromLocalStorage,
+  patchFf1RomWithSong,
+  saveBaseRomToLocalStorage,
+  type RomPatchResult,
+  type StoredBaseRom,
+} from './rom-patcher.ts';
+
+export {
   DEFAULT_STORAGE_KEY,
   SongParseError,
   clearSongFromLocalStorage,

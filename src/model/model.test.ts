@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { Ff1MusicEngine, LUT_NOTE_FREQS } from '../engine/index.ts';
-import { loadHexTracks } from '../memory/index.ts';
+import { VirtualMemory, loadHexTracks } from '../memory/index.ts';
 import {
+  FF1_BANK_0D_PRG_OFFSET,
+  FF1_INES_HEADER_SIZE,
+  FF1_SCORE_DATA_CPU_BASE,
+  FF1_SONG_SLOT_COUNT,
+  RomPatchError,
   SongCompileError,
   SongParseError,
   canEncodeDuration,
   classifyBarRelativeDuration,
+  clearBaseRomFromLocalStorage,
   clearSongFromLocalStorage,
   compileSong,
   createEmptySong,
@@ -20,8 +26,11 @@ import {
   getTempoDurations,
   getTempoStepGcd,
   isValidInsertFrame,
+  loadBaseRomFromLocalStorage,
   loadSongFromLocalStorage,
+  patchFf1RomWithSong,
   pitchToFf1,
+  saveBaseRomToLocalStorage,
   saveSongToLocalStorage,
   serializeSong,
   snapToValidDuration,
@@ -875,5 +884,152 @@ describe('FF1 bytecode export optimizer', () => {
     expect(reimported.loop).toBeNull();
     expect(reimported.tracks.sq1.notes).toHaveLength(16);
     expect(reimported.tracks.tri.notes).toHaveLength(1);
+  });
+});
+
+function createDummyFf1Rom(): Uint8Array {
+  // Standard 256 KB PRG-ROM + 16-byte iNES header = 0x40010 bytes
+  const rom = new Uint8Array(0x40010);
+  rom[0] = 0x4e; // 'N'
+  rom[1] = 0x45; // 'E'
+  rom[2] = 0x53; // 'S'
+  rom[3] = 0x1a;
+  rom[4] = 0x10; // 16 * 16 KB PRG banks
+  // Sentinel byte at MiniGame_ShufflePuzzle ($9DA0 :: 0x35DB0) to verify we never overwrite code
+  rom[0x35db0] = 0xaa;
+  return rom;
+}
+
+describe('FF1 ROM Bank 0D patcher', () => {
+  it('writes song once at $8100, fills all 32 song slots at 0x34010-0x3410F, and plays back identically', () => {
+    const baseRom = createDummyFf1Rom();
+    const base = createEmptySong('ROM Test Song');
+    const song: Song = {
+      ...base,
+      loop: { startFrame: 0, endFrame: 128 },
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 's0', startFrame: 0, durationFrames: 32, pitch: 60 },
+            { id: 's1', startFrame: 32, durationFrames: 32, pitch: 64 },
+            { id: 's2', startFrame: 64, durationFrames: 32, pitch: 67 },
+            { id: 's3', startFrame: 96, durationFrames: 32, pitch: 72 },
+          ],
+        },
+        sq2: {
+          ...base.tracks.sq2,
+          notes: [
+            { id: 'q0', startFrame: 0, durationFrames: 64, pitch: 55 },
+            { id: 'q1', startFrame: 64, durationFrames: 64, pitch: 57 },
+          ],
+        },
+        tri: {
+          notes: [
+            { id: 't0', startFrame: 0, durationFrames: 32, pitch: 36 },
+            { id: 't1', startFrame: 32, durationFrames: 32, pitch: 43 },
+            { id: 't2', startFrame: 64, durationFrames: 32, pitch: 36 },
+            { id: 't3', startFrame: 96, durationFrames: 32, pitch: 43 },
+          ],
+        },
+      },
+    };
+
+    const res = patchFf1RomWithSong(baseRom, song);
+    expect(res.headerSize).toBe(FF1_INES_HEADER_SIZE);
+    expect(res.songSlotsPatched).toBe(FF1_SONG_SLOT_COUNT);
+    expect(res.pointers.sq1).toBe(FF1_SCORE_DATA_CPU_BASE);
+    expect(res.pointers.sq2).toBe(FF1_SCORE_DATA_CPU_BASE + res.channelSizes.sq1);
+    expect(res.pointers.tri).toBe(
+      FF1_SCORE_DATA_CPU_BASE + res.channelSizes.sq1 + res.channelSizes.sq2,
+    );
+    // Code past $9DA0 (0x35DB0) must remain completely untouched
+    expect(res.patchedRom[0x35db0]).toBe(0xaa);
+
+    // Every single one of the 32 song slots at 0x34010..0x3410F holds the exact 3 pointers + 2B padding
+    const tableOff = FF1_INES_HEADER_SIZE + FF1_BANK_0D_PRG_OFFSET;
+    for (let slot = 0; slot < FF1_SONG_SLOT_COUNT; slot++) {
+      const o = tableOff + slot * 8;
+      expect(res.patchedRom[o] | (res.patchedRom[o + 1] << 8)).toBe(res.pointers.sq1);
+      expect(res.patchedRom[o + 2] | (res.patchedRom[o + 3] << 8)).toBe(res.pointers.sq2);
+      expect(res.patchedRom[o + 4] | (res.patchedRom[o + 5] << 8)).toBe(res.pointers.tri);
+      expect(res.patchedRom[o + 6]).toBe(0);
+      expect(res.patchedRom[o + 7]).toBe(0);
+    }
+
+    // Load patched Bank 0D directly into VirtualMemory at $8000 and verify bit-exact APU playback
+    const bankMem = new VirtualMemory();
+    bankMem.writeBytes(0x8000, res.patchedRom.subarray(tableOff, tableOff + 0x4000));
+    const slot31Ptrs = {
+      sq1: bankMem.readWord(0x8000 + 31 * 8),
+      sq2: bankMem.readWord(0x8000 + 31 * 8 + 2),
+      tri: bankMem.readWord(0x8000 + 31 * 8 + 4),
+    };
+
+    const ref = compileSong(song, { optimize: true });
+    const engRom = new Ff1MusicEngine();
+    const engRef = new Ff1MusicEngine();
+    engRom.load(bankMem, slot31Ptrs, { sq1: true, sq2: true, tri: true });
+    engRef.load(ref.loaded.memory, ref.loaded.pointers, ref.loaded.active);
+
+    for (let f = 0; f < 300; f++) {
+      const rRom = engRom.stepFrame();
+      const rRef = engRef.stepFrame();
+      expect(rRom.stopped).toBe(rRef.stopped);
+      expect(rRom.writes).toEqual(rRef.writes);
+    }
+  });
+
+  it('points empty channels to a shared 5-byte silent loop and persists base ROM in localStorage', () => {
+    const storage = createMemoryStorage();
+    const baseRom = createDummyFf1Rom();
+
+    const saved = saveBaseRomToLocalStorage(baseRom, 'ff1.nes', 'rom-test', storage);
+    expect(saved.fileName).toBe('ff1.nes');
+    const loaded = loadBaseRomFromLocalStorage('rom-test', storage);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.bytes.length).toBe(baseRom.length);
+    expect(loaded!.bytes[0x35db0]).toBe(0xaa);
+
+    // 1-channel song (Sq2 & Tri empty) -> both empty channels share a 5-byte silent loop
+    const base = createEmptySong('Solo Sq1');
+    const soloSong: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [{ id: 's0', startFrame: 0, durationFrames: 32, pitch: 60 }],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: { notes: [] },
+      },
+    };
+
+    const res = patchFf1RomWithSong(loaded!.bytes, soloSong);
+    expect(res.pointers.sq2).toBe(res.pointers.tri);
+    expect(res.totalScoreBytes).toBe(res.channelSizes.sq1 + 5);
+
+    const tableOff = FF1_INES_HEADER_SIZE + FF1_BANK_0D_PRG_OFFSET;
+    const bankMem = new VirtualMemory();
+    bankMem.writeBytes(0x8000, res.patchedRom.subarray(tableOff, tableOff + 0x4000));
+    const eng = new Ff1MusicEngine();
+    eng.load(bankMem, res.pointers, { sq1: true, sq2: true, tri: true });
+    for (let f = 0; f < 40; f++) {
+      const step = eng.stepFrame();
+      expect(step.error).toBeUndefined();
+      expect(step.channels.tri.volume).toBe(0);
+      if (step.stopped) break;
+    }
+    expect(eng.isStopped()).toBe(true);
+
+    // Empty song and invalid ROM rejected with RomPatchError
+    expect(() => patchFf1RomWithSong(baseRom, createEmptySong())).toThrow(RomPatchError);
+    expect(() => saveBaseRomToLocalStorage(new Uint8Array(100), 'bad.bin', 'rom-test', storage)).toThrow(
+      RomPatchError,
+    );
+
+    clearBaseRomFromLocalStorage('rom-test', storage);
+    expect(loadBaseRomFromLocalStorage('rom-test', storage)).toBeNull();
   });
 });

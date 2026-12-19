@@ -19,7 +19,7 @@ import {
 } from '../../editor/index.ts';
 import { NTSC_FRAME_RATE } from '../../engine/index.ts';
 import {
-  FIXED_CHANNEL_BASE,
+  DEFAULT_CHANNEL_BASE,
   detectTrailingLoopBaseAddress,
   formatHexAddress,
   loadHexTracks,
@@ -29,6 +29,7 @@ import {
 import {
   CHANNEL_PITCH_RANGE,
   classifyBarRelativeDuration,
+  clearBaseRomFromLocalStorage,
   compileSong,
   createEmptySong,
   decompileTracks,
@@ -40,6 +41,9 @@ import {
   getTempoDurations,
   isPitchInRange,
   isValidInsertFrame,
+  loadBaseRomFromLocalStorage,
+  patchFf1RomWithSong,
+  saveBaseRomToLocalStorage,
   serializeSong,
   snapToValidDuration,
   stepDuration,
@@ -49,6 +53,7 @@ import {
   type Song,
   type SongNote,
   type SquareChannelId,
+  type StoredBaseRom,
 } from '../../model/index.ts';
 import type { PlaybackTransport, TransportState } from '../../transport/index.ts';
 import { CHANNELS, type ChannelId } from '../../types/index.ts';
@@ -282,6 +287,17 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const expOptimizeCheck = exportDialog.querySelector<HTMLInputElement>('[data-exp-optimize]')!;
   const expStatusEl = container.querySelector<HTMLElement>('[data-exp-status]')!;
 
+  // Write to FF1 ROM Dialog elements
+  const romDialog = container.querySelector<HTMLDialogElement>('[data-rom-dialog]')!;
+  const romSavedInfoEl = romDialog.querySelector<HTMLElement>('[data-rom-saved-info]')!;
+  const romFileInput = romDialog.querySelector<HTMLInputElement>('[data-rom-file-input]')!;
+  const romPickBtn = romDialog.querySelector<HTMLButtonElement>('[data-rom-pick]')!;
+  const romClearBtn = romDialog.querySelector<HTMLButtonElement>('[data-rom-clear]')!;
+  const romStatusEl = romDialog.querySelector<HTMLElement>('[data-rom-status]')!;
+  const romCancelBtn = romDialog.querySelector<HTMLButtonElement>('[data-rom-cancel]')!;
+  const romDownloadBtn = romDialog.querySelector<HTMLButtonElement>('[data-rom-download]')!;
+  let cachedBaseRom: StoredBaseRom | null = loadBaseRomFromLocalStorage();
+
   // UI view state
   let activeTool: EditorTool = 'insert';
   let activeChannel: ChannelId = 'sq1';
@@ -359,7 +375,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       playbackDialog.isOpen() ||
       envelopeDialog.isOpen() ||
       importDialog.open ||
-      exportDialog.open
+      exportDialog.open ||
+      romDialog.open
     );
   }
 
@@ -683,7 +700,11 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   function refreshExportDialog(): void {
     const song = getSong();
-    const bases = { sq1: FIXED_CHANNEL_BASE.sq1, sq2: FIXED_CHANNEL_BASE.sq2, tri: FIXED_CHANNEL_BASE.tri };
+    const bases = {
+      sq1: DEFAULT_CHANNEL_BASE.sq1,
+      sq2: DEFAULT_CHANNEL_BASE.sq2,
+      tri: DEFAULT_CHANNEL_BASE.tri,
+    };
 
     try {
       for (const ch of CHANNELS) {
@@ -798,7 +819,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     const hexTa = importDialog.querySelector<HTMLTextAreaElement>(`[data-imp-hex="${ch}"]`)!;
 
     baseInp.addEventListener('input', () => {
-      const defaultHex = formatHexAddress(FIXED_CHANNEL_BASE[ch]);
+      const defaultHex = formatHexAddress(DEFAULT_CHANNEL_BASE[ch]);
       importBaseUserEdited[ch] = baseInp.value.trim().toUpperCase() !== defaultHex;
     });
 
@@ -885,15 +906,110 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     setUtilitiesMenuOpen(Boolean(utilitiesMenu.hidden));
   });
 
+  function refreshRomDialog(): void {
+    if (cachedBaseRom) {
+      const hdrLabel = cachedBaseRom.headerSize === 16 ? 'iNES header' : 'headerless';
+      romSavedInfoEl.textContent = `Saved ROM: ${cachedBaseRom.fileName} (${cachedBaseRom.bytes.length.toLocaleString()} B, ${hdrLabel})`;
+      romPickBtn.textContent = 'Change ROM (.nes)';
+      romClearBtn.hidden = false;
+    } else {
+      romSavedInfoEl.textContent =
+        'No base FF1 ROM saved yet. Select a .nes file once — it will be saved in local storage for future use.';
+      romPickBtn.textContent = 'Select FF1 ROM (.nes)';
+      romClearBtn.hidden = true;
+    }
+
+    if (!cachedBaseRom) {
+      romStatusEl.hidden = true;
+      romDownloadBtn.disabled = true;
+      return;
+    }
+
+    try {
+      const preview = patchFf1RomWithSong(cachedBaseRom.bytes, getSong(), { optimize: true });
+      romStatusEl.hidden = false;
+      romStatusEl.classList.remove('is-error');
+      romStatusEl.textContent =
+        `Sq1 ${formatHexAddress(preview.pointers.sq1)} (${preview.channelSizes.sq1} B) | ` +
+        `Sq2 ${formatHexAddress(preview.pointers.sq2)} (${preview.channelSizes.sq2} B) | ` +
+        `Tri ${formatHexAddress(preview.pointers.tri)} (${preview.channelSizes.tri} B) — ` +
+        `${preview.totalScoreBytes.toLocaleString()} / ${preview.maxScoreBytes.toLocaleString()} B across all ${preview.songSlotsPatched} song slots.`;
+      romDownloadBtn.disabled = false;
+    } catch (err) {
+      romStatusEl.hidden = false;
+      romStatusEl.classList.add('is-error');
+      romStatusEl.textContent = err instanceof Error ? err.message : String(err);
+      romDownloadBtn.disabled = true;
+    }
+  }
+
   for (const btn of utilityActionBtns) {
     btn.addEventListener('click', () => {
       const action = btn.dataset.utilityAction;
       setUtilitiesMenuOpen(false);
       if (action === 'swap-sq1-sq2') {
         store.swapSquareChannels();
+      } else if (action === 'write-ff1-rom') {
+        clearHoverState();
+        refreshRomDialog();
+        romDialog.showModal();
       }
     });
   }
+
+  romPickBtn.addEventListener('click', () => {
+    romFileInput.value = '';
+    romFileInput.click();
+  });
+
+  romFileInput.addEventListener('change', () => {
+    const file = romFileInput.files?.[0];
+    if (!file) return;
+    void file.arrayBuffer().then((buf) => {
+      try {
+        const bytes = new Uint8Array(buf);
+        cachedBaseRom = saveBaseRomToLocalStorage(bytes, file.name);
+        refreshRomDialog();
+      } catch (err) {
+        romStatusEl.hidden = false;
+        romStatusEl.classList.add('is-error');
+        romStatusEl.textContent = err instanceof Error ? err.message : String(err);
+      }
+    });
+  });
+
+  romClearBtn.addEventListener('click', () => {
+    clearBaseRomFromLocalStorage();
+    cachedBaseRom = null;
+    refreshRomDialog();
+  });
+
+  romCancelBtn.addEventListener('click', () => romDialog.close());
+
+  romDownloadBtn.addEventListener('click', () => {
+    if (!cachedBaseRom) return;
+    try {
+      const song = getSong();
+      const result = patchFf1RomWithSong(cachedBaseRom.bytes, song, { optimize: true });
+      const blob = new Blob([result.patchedRom.slice().buffer], {
+        type: 'application/octet-stream',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeName = (song.title || 'ff1-custom-music')
+        .replace(/[^a-z0-9_-]+/gi, '_')
+        .toLowerCase();
+      a.href = url;
+      a.download = `${safeName}.nes`;
+      a.click();
+      URL.revokeObjectURL(url);
+      romDialog.close();
+    } catch (err) {
+      romStatusEl.hidden = false;
+      romStatusEl.classList.add('is-error');
+      romStatusEl.textContent = err instanceof Error ? err.message : String(err);
+    }
+  });
 
   function onDocumentMouseDown(e: MouseEvent): void {
     if (!utilitiesMenu.hidden && !utilitiesDropdown.contains(e.target as Node | null)) {

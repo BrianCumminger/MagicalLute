@@ -5,7 +5,14 @@ import { VirtualMemory, type AddressRange } from './virtual-memory.ts';
 
 export const DEFAULT_SCORE_BASE_ADDRESS = 0x8000;
 
-/** Fixed non-overlapping 4 KB memory slots assigned to each channel during playback. */
+/** Default per-channel base addresses used in Import/Export Hex UI and compilation. */
+export const DEFAULT_CHANNEL_BASE: Readonly<TrackPointers> = {
+  sq1: 0x8100,
+  sq2: 0x8600,
+  tri: 0x8b00,
+};
+
+/** Fixed non-overlapping 4 KB memory slots assigned to each channel during internal playback. */
 export const FIXED_CHANNEL_BASE: Readonly<TrackPointers> = {
   sq1: 0x8000,
   sq2: 0x9000,

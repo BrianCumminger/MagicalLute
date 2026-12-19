@@ -1,5 +1,5 @@
 import {
-  FIXED_CHANNEL_BASE,
+  DEFAULT_CHANNEL_BASE,
   formatHexByte,
   loadTracksIntoMemory,
   type LoadedSongMemory,
@@ -45,7 +45,7 @@ export class SongCompileError extends Error {
 export interface CompileSongOptions {
   /**
    * Target 16-bit base addresses used when emitting $D0/$D1-$D7 loop pointers.
-   * Defaults to fixed playback slots ($8000 / $9000 / $A000).
+   * Defaults to $8100 / $8600 / $8B00.
    */
   readonly targetBases?: TrackPointers;
   /**
@@ -85,7 +85,7 @@ export interface CompiledSong {
  *   never cuts other channels off early.
  */
 export function compileSong(song: Song, options: CompileSongOptions = {}): CompiledSong {
-  const targetBases = options.targetBases ?? FIXED_CHANNEL_BASE;
+  const targetBases = options.targetBases ?? DEFAULT_CHANNEL_BASE;
   const warnings: CompileWarning[] = [];
 
   const totalFrames = computeTotalFrames(song);

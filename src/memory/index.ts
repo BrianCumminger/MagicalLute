@@ -16,6 +16,7 @@ export { detectTrailingLoopBaseAddress, rebaseTrackPointers } from './relocate.t
 
 export {
   CHANNEL_SLOT_SIZE,
+  DEFAULT_CHANNEL_BASE,
   DEFAULT_SCORE_BASE_ADDRESS,
   FIXED_CHANNEL_BASE,
   loadHexTracks,
