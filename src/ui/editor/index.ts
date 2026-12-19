@@ -325,6 +325,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   let lengthDisplayMode: LengthDisplayMode = 'frames';
   let lastLengthModeForToolbar: LengthDisplayMode | null = null;
   let syncingHScroll = false;
+  let draggingHScroll = false;
   let lastLoadedCompiled: CompiledSong | null = null;
 
   // Restore persisted Length display mode ('frames' vs 'relative')
@@ -421,7 +422,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     scrollY = Math.max(0, Math.min(maxScrollY, scrollY));
 
     hscrollContent.style.width = `${Math.ceil(getTimelineMaxFrames() * pxPerFrame)}px`;
-    if (Math.abs(hscrollContainer.scrollLeft - scrollX) > 1) {
+    if (!draggingHScroll && Math.abs(hscrollContainer.scrollLeft - scrollX) > 1) {
       syncingHScroll = true;
       hscrollContainer.scrollLeft = scrollX;
       syncingHScroll = false;
@@ -1417,7 +1418,16 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     });
   }
 
-  // Horizontal scrollbar sync
+  // Horizontal scrollbar sync (pause Follow auto-scroll while dragging the scrollbar thumb)
+  hscrollContainer.addEventListener('pointerdown', () => {
+    draggingHScroll = true;
+  });
+  hscrollContainer.addEventListener('mousedown', () => {
+    draggingHScroll = true;
+  });
+  hscrollContainer.addEventListener('scrollend', () => {
+    draggingHScroll = false;
+  });
   hscrollContainer.addEventListener('scroll', () => {
     if (syncingHScroll) return;
     scrollX = hscrollContainer.scrollLeft;
@@ -1697,7 +1707,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       return;
     }
 
-    // If a mouseup was missed (e.g. across a window switch), clear stale drag state.
+    // If a mouseup was missed (e.g. across a window switch or native scrollbar capture), clear drag state.
+    if (draggingHScroll && e.buttons === 0) {
+      draggingHScroll = false;
+    }
     if (drag.kind !== 'none' && e.buttons === 0) {
       onWindowMouseUp();
     }
@@ -1895,6 +1908,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   }
 
   function onWindowMouseUp(): void {
+    draggingHScroll = false;
     const finished = drag;
     drag = { kind: 'none' };
 
@@ -2041,7 +2055,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     playheadReadout.textContent = `${playheadFrame}f (${(playheadFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
     speedSelect.value = String(state.speed);
 
-    if (state.status === 'playing' && followCheck.checked) {
+    if (
+      state.status === 'playing' &&
+      followCheck.checked &&
+      !draggingHScroll &&
+      drag.kind !== 'pan'
+    ) {
       const viewW = rollWrap.clientWidth || 600;
       const px = frameToX(playheadFrame, scrollX, pxPerFrame);
       if (px > viewW * 0.85 || px < 0) {
@@ -2056,7 +2075,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const resizeObserver = new ResizeObserver(() => redrawAll());
   resizeObserver.observe(rollWrap);
 
+  function onWindowPointerUp(): void {
+    draggingHScroll = false;
+  }
+
   function onWindowBlur(): void {
+    draggingHScroll = false;
     if (drag.kind !== 'none' || marquee !== null) {
       if (drag.kind === 'insert-drag') {
         selectedNoteIds.clear();
@@ -2071,6 +2095,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   window.addEventListener('mousedown', onDocumentMouseDown);
   window.addEventListener('mousemove', onWindowMouseMove);
   window.addEventListener('mouseup', onWindowMouseUp);
+  window.addEventListener('pointerup', onWindowPointerUp);
   window.addEventListener('blur', onWindowBlur);
   window.addEventListener('keydown', onKeyDown);
 
@@ -2093,6 +2118,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     window.removeEventListener('mousedown', onDocumentMouseDown);
     window.removeEventListener('mousemove', onWindowMouseMove);
     window.removeEventListener('mouseup', onWindowMouseUp);
+    window.removeEventListener('pointerup', onWindowPointerUp);
     window.removeEventListener('blur', onWindowBlur);
     window.removeEventListener('keydown', onKeyDown);
     envelopeDialog.dispose();
