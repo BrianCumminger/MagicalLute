@@ -286,6 +286,16 @@ code {
   background: #1f6270;
 }
 
+.btn-ev-bar {
+  border-color: #2e8a82;
+  background: #1e5c58;
+  color: #cbfbf1;
+}
+
+.btn-ev-bar:hover:not(:disabled) {
+  background: #277570;
+}
+
 .btn-ev-loop {
   border-color: #7763d4;
   background: #42338d;
@@ -375,6 +385,23 @@ code {
 
 .field-xs {
   width: 3.3rem;
+}
+
+.field-unit {
+  width: 3.1rem;
+  padding: 0.24rem 0.25rem;
+}
+
+.time-sig-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.time-sig-slash {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-weight: 600;
 }
 
 .field-sm {

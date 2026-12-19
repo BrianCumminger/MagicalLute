@@ -2,6 +2,7 @@ import {
   CHANNEL_PITCH_RANGE,
   PIANO_ROLL_PITCH_RANGE,
   formatPitchName,
+  getBarLinesInRange,
   type ChannelMode,
   type Song,
   type SongNote,
@@ -13,7 +14,7 @@ import { getEnvelopeAtFrame, sampleEnvelopeVolumeSmooth } from './envelope-previ
 export const RULER_HEIGHT = 24;
 export const EVENT_ROW_HEIGHT = 26;
 export const EVENTS_TOTAL_HEIGHT = RULER_HEIGHT + EVENT_ROW_HEIGHT * 3;
-export const KEY_ROW_HEIGHT = 18;
+export const KEY_ROW_HEIGHT = 16;
 export const KEYBOARD_WIDTH = 58;
 
 export const TOTAL_PITCH_ROWS = PIANO_ROLL_PITCH_RANGE.max - PIANO_ROLL_PITCH_RANGE.min + 1;
@@ -60,7 +61,7 @@ export interface RenderViewport {
 
 export interface EventChipHit {
   readonly lane: 'playback' | SquareChannelId;
-  readonly kind: 'tempo' | 'loop-infinite' | 'loop-finite' | 'pattern' | 'speed';
+  readonly kind: 'tempo' | 'bar' | 'loop-infinite' | 'loop-finite' | 'pattern' | 'speed';
   readonly frame: number;
   readonly value: number;
   readonly loopId?: string;
@@ -138,55 +139,51 @@ export function renderEventsCanvas(
   ctx.fillStyle = '#171b26';
   ctx.fillRect(0, RULER_HEIGHT + EVENT_ROW_HEIGHT, width, EVENT_ROW_HEIGHT);
 
-  // Periodic bar lines & ruler labels (with optional pickup bar offset before Bar 1)
-  const barFrames = Math.max(4, song.barFrames);
-  const barOffset = Math.max(0, song.barOffsetFrames);
+  // Periodic bar lines & ruler labels across all bar sections (with optional free-time offsets)
   const viewStartFrame = vp.scrollX / vp.pxPerFrame;
   const viewEndFrame = viewStartFrame + width / vp.pxPerFrame;
+  const barMarks = getBarLinesInRange(song.barEvents, viewStartFrame, viewEndFrame);
 
   ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textBaseline = 'middle';
 
-  // Pickup bar indicator at frame 0 when barOffset > 0
-  if (barOffset > 0 && viewStartFrame <= barOffset) {
-    const x0 = Math.round(frameToX(0, vp.scrollX, vp.pxPerFrame)) + 0.5;
-    if (x0 >= -40 && x0 <= width + 40) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-      ctx.beginPath();
-      ctx.moveTo(x0, 0);
-      ctx.lineTo(x0, EVENTS_TOTAL_HEIGHT);
-      ctx.stroke();
-
-      ctx.fillStyle = '#8b96ae';
-      ctx.fillText('0', x0 + 4, RULER_HEIGHT * 0.52);
-    }
-  }
-
-  const firstBar = Math.max(0, Math.floor((viewStartFrame - barOffset) / barFrames));
-  const lastBar = Math.ceil((viewEndFrame - barOffset) / barFrames);
-  const barPx = barFrames * vp.pxPerFrame;
-  const labelStep = barPx >= 26 ? 1 : barPx >= 13 ? 2 : barPx >= 7 ? 4 : 8;
-
-  for (let bar = firstBar; bar <= lastBar; bar++) {
-    const frame = barOffset + bar * barFrames;
-    if (frame < 0) continue;
-    const x = Math.round(frameToX(frame, vp.scrollX, vp.pxPerFrame)) + 0.5;
+  for (const mark of barMarks) {
+    const x = Math.round(frameToX(mark.frame, vp.scrollX, vp.pxPerFrame)) + 0.5;
     if (x < -40 || x > width + 40) continue;
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, EVENTS_TOTAL_HEIGHT);
-    ctx.stroke();
-
-    if (bar % labelStep === 0) {
-      ctx.fillStyle = '#9aa6bf';
-      ctx.fillText(`${bar + 1}`, x + 4, RULER_HEIGHT * 0.52);
+    if (mark.isPickupStart && mark.frame > 0) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(104, 214, 198, 0.35)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, EVENTS_TOTAL_HEIGHT);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = mark.isSectionStart && mark.frame > 0
+        ? 'rgba(104, 214, 198, 0.32)'
+        : 'rgba(255, 255, 255, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, EVENTS_TOTAL_HEIGHT);
+      ctx.stroke();
     }
 
-    if (barPx >= 80) {
-      ctx.fillStyle = '#626d85';
-      ctx.fillText(`${frame}f`, x + 22, RULER_HEIGHT * 0.52);
+    if (mark.barNumber === 0) {
+      ctx.fillStyle = '#8b96ae';
+      ctx.fillText('0', x + 4, RULER_HEIGHT * 0.52);
+    } else if (mark.barNumber !== null) {
+      const barPx = mark.barFrames * vp.pxPerFrame;
+      const labelStep = barPx >= 26 ? 1 : barPx >= 13 ? 2 : barPx >= 7 ? 4 : 8;
+      if ((mark.barNumber - 1) % labelStep === 0 || mark.isSectionStart) {
+        ctx.fillStyle = '#9aa6bf';
+        ctx.fillText(`${mark.barNumber}`, x + 4, RULER_HEIGHT * 0.52);
+      }
+      if (barPx >= 80) {
+        ctx.fillStyle = '#626d85';
+        ctx.fillText(`${mark.frame}f`, x + 24, RULER_HEIGHT * 0.52);
+      }
     }
   }
 
@@ -270,6 +267,20 @@ export function renderEventsCanvas(
       kind: 'tempo',
       frame: ev.frame,
       value: ev.tempoIndex,
+    });
+  }
+
+  for (const ev of song.barEvents) {
+    if (ev.frame <= 0) continue;
+    const label =
+      ev.offsetFrames > 0
+        ? `Bar ${ev.barFrames}f+${ev.offsetFrames}f (${ev.subdivisions}/${ev.beatUnit})`
+        : `Bar ${ev.barFrames}f (${ev.subdivisions}/${ev.beatUnit})`;
+    pushPlaybackLeftChip(ev.frame, label, '#1e5c58', '#cbfbf1', {
+      lane: 'playback',
+      kind: 'bar',
+      frame: ev.frame,
+      value: ev.barFrames,
     });
   }
 
@@ -578,46 +589,51 @@ export function renderPianoRollCanvas(
     ctx.fillRect(fx0, 0, Math.max(0, fx1 - fx0), height);
   }
 
-  // 3. Periodic bar lines & beat subdivisions (with optional pickup bar offset before Bar 1)
-  const barFrames = Math.max(4, song.barFrames);
-  const barOffset = Math.max(0, song.barOffsetFrames);
-  const beatDivs = Math.max(1, song.beatDivisions);
-  const beatStepFrames = barFrames / beatDivs;
-  const showBeats = beatStepFrames * vp.pxPerFrame >= 16;
-
-  // Pickup bar beat subdivisions (aligned backwards from Bar 1 at barOffset)
-  if (barOffset > 0 && showBeats) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    for (let f = barOffset - beatStepFrames; f > 0; f -= beatStepFrames) {
-      const subX = Math.round(frameToX(f, vp.scrollX, vp.pxPerFrame)) + 0.5;
-      if (subX < -2 || subX > width + 2) continue;
-      ctx.beginPath();
-      ctx.moveTo(subX, 0);
-      ctx.lineTo(subX, height);
-      ctx.stroke();
-    }
-  }
-
+  // 3. Periodic bar lines & configurable even beat subdivisions across all bar sections
   const viewStartFrame = vp.scrollX / vp.pxPerFrame;
   const viewEndFrame = viewStartFrame + width / vp.pxPerFrame;
-  const firstBar = Math.max(0, Math.floor((viewStartFrame - barOffset) / barFrames));
-  const lastBar = Math.ceil((viewEndFrame - barOffset) / barFrames);
+  const barMarks = getBarLinesInRange(song.barEvents, viewStartFrame, viewEndFrame);
 
-  for (let bar = firstBar; bar <= lastBar; bar++) {
-    const barStart = barOffset + bar * barFrames;
-    const bx = Math.round(frameToX(barStart, vp.scrollX, vp.pxPerFrame)) + 0.5;
+  for (const mark of barMarks) {
+    const bx = Math.round(frameToX(mark.frame, vp.scrollX, vp.pxPerFrame)) + 0.5;
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    if (mark.isPickupStart) {
+      // Subtle tint across free-time / pickup offset region before regular bars resume
+      const endX = frameToX(mark.sectionEndFrame, vp.scrollX, vp.pxPerFrame);
+      ctx.fillStyle = 'rgba(104, 214, 198, 0.04)';
+      ctx.fillRect(bx, 0, Math.max(0, endX - bx), height);
+
+      if (mark.frame > 0) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(104, 214, 198, 0.32)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(bx, 0);
+        ctx.lineTo(bx, height);
+        ctx.stroke();
+        ctx.restore();
+      }
+      continue;
+    }
+
+    ctx.strokeStyle =
+      mark.isSectionStart && mark.frame > 0
+        ? 'rgba(104, 214, 198, 0.32)'
+        : 'rgba(255, 255, 255, 0.18)';
     ctx.beginPath();
     ctx.moveTo(bx, 0);
     ctx.lineTo(bx, height);
     ctx.stroke();
 
-    // Subtle beat lines inside each bar when zoomed in enough
-    if (showBeats) {
+    // Subtle even beat subdivision lines inside each bar when zoomed in enough
+    const beatDivs = Math.max(1, mark.subdivisions);
+    const beatStepFrames = mark.barFrames / beatDivs;
+    if (beatDivs > 1 && beatStepFrames * vp.pxPerFrame >= 12) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
       for (let b = 1; b < beatDivs; b++) {
-        const subX = Math.round(frameToX(barStart + beatStepFrames * b, vp.scrollX, vp.pxPerFrame)) + 0.5;
+        const subFrame = mark.frame + beatStepFrames * b;
+        if (subFrame >= mark.sectionEndFrame) break;
+        const subX = Math.round(frameToX(subFrame, vp.scrollX, vp.pxPerFrame)) + 0.5;
         ctx.beginPath();
         ctx.moveTo(subX, 0);
         ctx.lineTo(subX, height);
@@ -688,14 +704,14 @@ export function renderPianoRollCanvas(
     ctx.save();
     ctx.globalAlpha = 0.65;
     ctx.fillStyle = valid ? colors.tail : 'rgba(235, 87, 87, 0.35)';
-    ctx.fillRect(x0, rowY + 4, w, KEY_ROW_HEIGHT - 8);
+    ctx.fillRect(x0, rowY + 3, w, KEY_ROW_HEIGHT - 6);
     ctx.strokeStyle = valid ? colors.stroke : '#ff6b6b';
     ctx.setLineDash([3, 2]);
-    ctx.strokeRect(x0 + 0.5, rowY + 4.5, Math.max(1, w - 1), KEY_ROW_HEIGHT - 9);
+    ctx.strokeRect(x0 + 0.5, rowY + 3.5, Math.max(1, w - 1), KEY_ROW_HEIGHT - 7);
     ctx.setLineDash([]);
 
     // Ghost diamond onset marker
-    const r = 5.5;
+    const r = 5;
     ctx.fillStyle = valid ? colors.solid : '#ff6b6b';
     ctx.beginPath();
     ctx.moveTo(x0, cy - r);
@@ -748,8 +764,8 @@ function drawNoteMarker(
 ): void {
   const colors = CHANNEL_COLORS[channel];
   const cy = rowY + KEY_ROW_HEIGHT * 0.5;
-  const maxBarH = KEY_ROW_HEIGHT - 7;
-  const r = isSelected || isEraseHovered ? 6.5 : 5.5;
+  const maxBarH = KEY_ROW_HEIGHT - 6;
+  const r = isSelected || isEraseHovered ? 6 : 5;
 
   // Tail duration bar (on inactive channels, clip out the diamond interior so translucent
   // tail + diamond share the exact same color without a double-alpha overlap seam)

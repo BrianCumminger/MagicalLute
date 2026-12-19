@@ -1,9 +1,11 @@
 import type { ChannelId } from '../types/index.ts';
+import { normalizeBarEvents, normalizeBeatUnit } from './bar-grid.ts';
 import {
   SONG_SCHEMA_VERSION,
   createLoopId,
   createNoteId,
   isPitchInRange,
+  type BarChangeEvent,
   type ChannelMode,
   type FiniteLoop,
   type Song,
@@ -53,9 +55,18 @@ export function deserializeSong(json: string): Song {
   }
 
   const title = typeof raw.title === 'string' ? raw.title : 'Untitled FF1 Song';
-  const barFrames = parsePositiveInt(raw.barFrames, 'barFrames', 64);
-  const barOffsetFrames = parseNonNegativeInt(raw.barOffsetFrames, 'barOffsetFrames', 0);
-  const beatDivisions = parsePositiveInt(raw.beatDivisions, 'beatDivisions', 4);
+  const legacyBarFrames = parsePositiveInt(raw.barFrames, 'barFrames', 64);
+  const legacyBarOffset = parseNonNegativeInt(raw.barOffsetFrames, 'barOffsetFrames', 0);
+  const legacyBeatDivisions = parsePositiveInt(raw.beatDivisions, 'beatDivisions', 4);
+  const barEvents = parseBarEvents(
+    raw.barEvents,
+    legacyBarFrames,
+    legacyBarOffset,
+    legacyBeatDivisions,
+  );
+  const barFrames = barEvents[0].barFrames;
+  const barOffsetFrames = barEvents[0].offsetFrames;
+  const beatDivisions = barEvents[0].subdivisions;
   const channelModes = parseChannelModes(raw.channelModes);
   const tempoEvents = parseTempoEvents(raw.tempoEvents);
   const finiteLoops = parseFiniteLoops(raw.finiteLoops);
@@ -76,6 +87,7 @@ export function deserializeSong(json: string): Song {
     barFrames,
     barOffsetFrames,
     beatDivisions,
+    barEvents,
     channelModes,
     tempoEvents,
     finiteLoops,
@@ -189,6 +201,45 @@ function parseChannelModes(raw: unknown): Record<ChannelId, ChannelMode> {
     sq2: parseChannelMode(raw.sq2),
     tri: parseChannelMode(raw.tri),
   };
+}
+
+function parseBarEvents(
+  raw: unknown,
+  fallbackBarFrames: number,
+  fallbackOffsetFrames: number,
+  fallbackSubdivisions: number,
+): BarChangeEvent[] {
+  if (raw === undefined || raw === null) {
+    return normalizeBarEvents([], fallbackBarFrames, fallbackOffsetFrames, fallbackSubdivisions);
+  }
+  if (!Array.isArray(raw)) {
+    throw new SongParseError('"barEvents" must be an array.');
+  }
+
+  const parsed: BarChangeEvent[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) {
+      throw new SongParseError('Each bar event must be an object.');
+    }
+    const frame = parseNonNegativeInt(item.frame, 'barEvents[].frame', 0);
+    const barFrames = parsePositiveInt(item.barFrames, 'barEvents[].barFrames', fallbackBarFrames);
+    const offsetFrames = parseNonNegativeInt(
+      item.offsetFrames,
+      'barEvents[].offsetFrames',
+      0,
+    );
+    const subdivisions = parsePositiveInt(
+      item.subdivisions,
+      'barEvents[].subdivisions',
+      fallbackSubdivisions,
+    );
+    const beatUnit = normalizeBeatUnit(
+      typeof item.beatUnit === 'number' ? item.beatUnit : 4,
+    );
+    parsed.push({ frame, barFrames, offsetFrames, subdivisions, beatUnit });
+  }
+
+  return normalizeBarEvents(parsed, fallbackBarFrames, fallbackOffsetFrames, fallbackSubdivisions);
 }
 
 function parseTempoEvents(raw: unknown): TempoEvent[] {

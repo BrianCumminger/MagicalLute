@@ -1,13 +1,18 @@
 {
   "version": 1,
   "title": "FF4GoodNight",
-<<<<<<< HEAD
-  "barFrames": 96,
-=======
-  "barFrames": 64,
->>>>>>> 47ade78aa299e782782e2fa35331d1b52c99831a
+  "barFrames": 192,
   "barOffsetFrames": 0,
   "beatDivisions": 4,
+  "barEvents": [
+    {
+      "frame": 0,
+      "barFrames": 192,
+      "offsetFrames": 0,
+      "subdivisions": 4,
+      "beatUnit": 4
+    }
+  ],
   "channelModes": {
     "sq1": "enabled",
     "sq2": "enabled",
@@ -25,49 +30,49 @@
     "sq1": {
       "notes": [
         {
-          "id": "n_ebd07d80_319",
+          "id": "n_1b6557d2_7",
           "startFrame": 0,
           "durationFrames": 24,
           "pitch": 77
         },
         {
-          "id": "n_ebd07d80_320",
+          "id": "n_1b6557d2_8",
           "startFrame": 24,
           "durationFrames": 24,
           "pitch": 73
         },
         {
-          "id": "n_ebd07d80_321",
+          "id": "n_1b6557d2_9",
           "startFrame": 48,
           "durationFrames": 24,
           "pitch": 75
         },
         {
-          "id": "n_ebd07d80_322",
+          "id": "n_1b6557d2_10",
           "startFrame": 72,
           "durationFrames": 24,
           "pitch": 80
         },
         {
-          "id": "n_ebd07d80_323",
+          "id": "n_1b6557d2_11",
           "startFrame": 96,
           "durationFrames": 48,
           "pitch": 77
         },
         {
-          "id": "n_ebd07d80_324",
+          "id": "n_1b6557d2_12",
           "startFrame": 144,
           "durationFrames": 24,
           "pitch": 77
         },
         {
-          "id": "n_ebd07d80_325",
+          "id": "n_1b6557d2_13",
           "startFrame": 168,
           "durationFrames": 24,
           "pitch": 77
         },
         {
-          "id": "n_ebd07d80_326",
+          "id": "n_1b6557d2_14",
           "startFrame": 192,
           "durationFrames": 48,
           "pitch": 82
@@ -89,55 +94,55 @@
     "sq2": {
       "notes": [
         {
-          "id": "n_ebd07d80_327",
+          "id": "n_1b6557d2_15",
           "startFrame": 0,
           "durationFrames": 48,
           "pitch": 68
         },
         {
-          "id": "n_ebd07d80_328",
+          "id": "n_1b6557d2_16",
           "startFrame": 48,
           "durationFrames": 48,
           "pitch": 66
         },
         {
-          "id": "n_ebd07d80_329",
+          "id": "n_1b6557d2_17",
           "startFrame": 96,
           "durationFrames": 48,
           "pitch": 65
         },
         {
-          "id": "n_ebd07d80_330",
+          "id": "n_1b6557d2_18",
           "startFrame": 144,
           "durationFrames": 48,
           "pitch": 63
         },
         {
-          "id": "n_ebd07d80_331",
+          "id": "n_1b6557d2_19",
           "startFrame": 192,
           "durationFrames": 24,
           "pitch": 58
         },
         {
-          "id": "n_ebd07d80_332",
+          "id": "n_1b6557d2_20",
           "startFrame": 216,
           "durationFrames": 24,
           "pitch": 62
         },
         {
-          "id": "n_ebd07d80_333",
+          "id": "n_1b6557d2_21",
           "startFrame": 240,
           "durationFrames": 24,
           "pitch": 65
         },
         {
-          "id": "n_ebd07d80_334",
+          "id": "n_1b6557d2_22",
           "startFrame": 264,
           "durationFrames": 24,
           "pitch": 70
         },
         {
-          "id": "n_ebd07d80_335",
+          "id": "n_1b6557d2_23",
           "startFrame": 288,
           "durationFrames": 48,
           "pitch": 74
@@ -159,45 +164,33 @@
     "tri": {
       "notes": [
         {
-          "id": "n_ebd07d80_336",
+          "id": "n_1b6557d2_24",
           "startFrame": 0,
           "durationFrames": 48,
           "pitch": 54
         },
         {
-          "id": "n_ebd07d80_337",
+          "id": "n_1b6557d2_25",
           "startFrame": 48,
           "durationFrames": 48,
           "pitch": 51
         },
         {
-          "id": "n_ebd07d80_338",
+          "id": "n_1b6557d2_26",
           "startFrame": 96,
           "durationFrames": 48,
           "pitch": 56
         },
         {
-          "id": "n_ebd07d80_339",
+          "id": "n_1b6557d2_27",
           "startFrame": 144,
           "durationFrames": 48,
           "pitch": 53
         },
         {
-          "id": "n_ebd07d80_340",
+          "id": "n_1b6557d2_28",
           "startFrame": 192,
-          "durationFrames": 48,
-          "pitch": 58
-        },
-        {
-          "id": "n_ebd07d80_341",
-          "startFrame": 240,
-          "durationFrames": 48,
-          "pitch": 58
-        },
-        {
-          "id": "n_ebd07d80_342",
-          "startFrame": 288,
-          "durationFrames": 48,
+          "durationFrames": 144,
           "pitch": 58
         }
       ]

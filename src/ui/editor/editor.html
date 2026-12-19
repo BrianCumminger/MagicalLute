@@ -44,7 +44,7 @@
       </div>
     </div>
 
-    <!-- Row 2: Tools + Undo/Redo + Note Length + Compact Transport -->
+    <!-- Row 2: Tools + Copy/Paste/Undo/Redo + Note Length + Compact Transport -->
     <div class="daw-toolbar-row">
       <div class="daw-group">
         <span class="toolbar-label">Tool</span>
@@ -59,19 +59,17 @@
       </div>
 
       <div class="daw-group toolbar-divider">
+        <button type="button" class="btn btn-icon" data-action="copy" title="Copy selected notes (Ctrl+C)"
+          aria-label="Copy"></button>
+        <button type="button" class="btn btn-icon" data-action="paste" title="Paste notes at playhead (Ctrl+V)"
+          aria-label="Paste"></button>
         <button type="button" class="btn btn-icon" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
         <button type="button" class="btn btn-icon" data-action="redo" title="Redo (Ctrl+Y)" aria-label="Redo"></button>
       </div>
 
       <div class="daw-group toolbar-divider">
         <span class="toolbar-label">Length</span>
-        <button type="button" class="btn btn-xs" data-len-step="-1" title="Shorter valid length (-)">
-          &minus;
-        </button>
         <div class="length-buttons" data-length-buttons></div>
-        <button type="button" class="btn btn-xs" data-len-step="1" title="Longer valid length (+)">
-          +
-        </button>
         <button type="button" class="btn btn-xs btn-len-mode" data-action="toggle-length-mode"
           title="Switch length labels between frames (f) and bar-relative note values (♪)">
           f
@@ -115,6 +113,9 @@
         <button type="button" class="btn btn-sm btn-ev-tempo" data-insert-event="tempo">
           + Tempo Change
         </button>
+        <button type="button" class="btn btn-sm btn-ev-bar" data-insert-event="bar">
+          + Bar Change
+        </button>
         <button type="button" class="btn btn-sm btn-ev-loop" data-insert-event="loop">
           + Loop
         </button>
@@ -136,16 +137,29 @@
 
       <div class="daw-group daw-group-right">
         <span class="toolbar-label">Bar Lines</span>
-        <label class="inline-field" title="Periodic bar line spacing in frames">
+        <label class="inline-field" title="Bar length in frames for the section under the playhead">
           <span>Length</span>
           <input type="number" min="4" max="1024" step="1" value="64" class="ui-field field-xs" data-bar-frames />
         </label>
-        <label class="inline-field" title="Pickup bar offset in frames before Bar 1 begins">
+        <label class="inline-field" title="Free-time / pickup offset in frames before regular bars begin in this section">
           <span>Offset</span>
           <input type="number" min="0" max="1024" step="1" value="0" class="ui-field field-xs" data-bar-offset-frames />
         </label>
+        <div class="inline-field time-sig-field"
+          title="Time signature (beats/subdivisions per bar over beat note value) for this section">
+          <span>Time Sig</span>
+          <input type="number" min="1" max="32" step="1" value="4" class="ui-field field-xs" aria-label="Beats per bar"
+            data-bar-subdivisions />
+          <span class="time-sig-slash">/</span>
+          <select class="ui-field field-unit" aria-label="Beat note value" data-bar-beat-unit>
+            <option value="2">2</option>
+            <option value="4" selected>4</option>
+            <option value="8">8</option>
+            <option value="16">16</option>
+          </select>
+        </div>
         <button type="button" class="btn btn-sm" data-action="bar-from-selection"
-          title="Set bar-line length from the span of currently selected notes">
+          title="Set current section's bar length from the span of currently selected notes">
           Get from Selection
         </button>
       </div>
@@ -180,7 +194,7 @@
     <div class="workspace-gap">
       <span class="section-caption">Note Data</span>
       <span class="gap-hint">
-        Click Song Events above to add/edit Tempo, Loop, or Envelope markers &bull;
+        Click Song Events above to add/edit Tempo, Bar, Loop, or Envelope markers &bull;
         Right-click deletes note &bull; Shift+Drag selects &bull; Ctrl+Wheel zooms
       </span>
     </div>
@@ -277,6 +291,7 @@
           <span>Action</span>
           <select class="ui-field field-select" data-pb-action>
             <option value="tempo">Tempo Change ($F9-$FE)</option>
+            <option value="bar">Bar Lines Change</option>
             <option value="loop">Loop ($D0-$D7)</option>
           </select>
         </label>
@@ -291,10 +306,19 @@
             <button type="button" class="btn btn-sm" data-pb-tap title="Tap repeatedly to set target BPM">
               Tap Tempo
             </button>
-            <label class="inline-field daw-group-right">
-              <span>Beats/Bar</span>
-              <input type="number" min="1" step="1" value="4" class="ui-field field-xs" data-pb-beats-per-bar />
-            </label>
+            <div class="inline-field time-sig-field daw-group-right"
+              title="Time signature (beats per bar over beat note value)">
+              <span>Time Sig</span>
+              <input type="number" min="1" max="32" step="1" value="4" class="ui-field field-xs"
+                aria-label="Beats per bar" data-pb-beats-per-bar />
+              <span class="time-sig-slash">/</span>
+              <select class="ui-field field-unit" aria-label="Beat note value" data-pb-beat-unit>
+                <option value="2">2</option>
+                <option value="4" selected>4</option>
+                <option value="8">8</option>
+                <option value="16">16</option>
+              </select>
+            </div>
           </div>
 
           <div class="tempo-filters">
@@ -365,6 +389,33 @@
               <option value="7">7&times; repeat ($D7) &mdash; plays 8&times; total</option>
             </select>
           </label>
+        </div>
+
+        <div class="dialog-section" data-pb-bar-section hidden>
+          <div class="dialog-row">
+            <label class="dialog-field">
+              <span>Bar Length (frames)</span>
+              <input type="number" min="4" max="1024" step="1" value="64" class="ui-field field-sm" data-pb-bar-length />
+            </label>
+            <label class="dialog-field">
+              <span>Free-Time Offset (frames)</span>
+              <input type="number" min="0" max="1024" step="1" value="0" class="ui-field field-sm" data-pb-bar-offset />
+            </label>
+            <div class="dialog-field">
+              <span>Time Sig</span>
+              <div class="time-sig-inputs">
+                <input type="number" min="1" max="32" step="1" value="4" class="ui-field field-xs"
+                  aria-label="Beats per bar" data-pb-bar-subdivisions />
+                <span class="time-sig-slash">/</span>
+                <select class="ui-field field-unit" aria-label="Beat note value" data-pb-bar-beat-unit>
+                  <option value="2">2</option>
+                  <option value="4" selected>4</option>
+                  <option value="8">8</option>
+                  <option value="16">16</option>
+                </select>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="ui-surface ui-surface-inset status-box is-error" data-pb-error hidden></div>

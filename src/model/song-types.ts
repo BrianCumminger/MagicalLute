@@ -43,6 +43,22 @@ export interface TempoEvent {
   readonly tempoIndex: number;
 }
 
+export type BeatUnit = 2 | 4 | 8 | 16;
+
+/**
+ * Visual bar-line section starting at `frame`.
+ * Regular bar lines begin at `frame + offsetFrames` and repeat every `barFrames`
+ * until the next `BarChangeEvent`, each divided into `subdivisions` even beat lines
+ * where each subdivision represents a `1 / beatUnit` note (e.g. 7/4 -> subdivisions=7, beatUnit=4).
+ */
+export interface BarChangeEvent {
+  readonly frame: number;
+  readonly barFrames: number;
+  readonly offsetFrames: number;
+  readonly subdivisions: number;
+  readonly beatUnit: BeatUnit;
+}
+
 export interface SongLoop {
   readonly startFrame: number;
   readonly endFrame: number;
@@ -78,12 +94,14 @@ export interface TriangleTrackModel {
 export interface Song {
   readonly version: typeof SONG_SCHEMA_VERSION;
   readonly title: string;
-  /** Visual bar-line period in frames (user-configurable per song). */
+  /** Visual bar-line period in frames for frame-0 section (mirrored from `barEvents[0]` for compatibility). */
   readonly barFrames: number;
-  /** Visual pickup-bar offset in frames before Bar 1 begins (0 = no pickup bar). */
+  /** Visual pickup-bar offset in frames for frame-0 section (mirrored from `barEvents[0]`). */
   readonly barOffsetFrames: number;
-  /** Number of visual beat subdivisions per bar (e.g. 4). */
+  /** Number of visual beat subdivisions per bar for frame-0 section (mirrored from `barEvents[0]`). */
   readonly beatDivisions: number;
+  /** Sorted bar-line sections (frame 0 always exists as the initial section). */
+  readonly barEvents: readonly BarChangeEvent[];
   readonly channelModes: Readonly<Record<ChannelId, ChannelMode>>;
   /** Global tempo changes (frame 0 always has an initial tempo). */
   readonly tempoEvents: readonly TempoEvent[];
@@ -171,6 +189,7 @@ export function createEmptySong(title = 'Untitled FF1 Song'): Song {
     barFrames: 64,
     barOffsetFrames: 0,
     beatDivisions: 4,
+    barEvents: [{ frame: 0, barFrames: 64, offsetFrames: 0, subdivisions: 4, beatUnit: 4 }],
     channelModes: {
       sq1: 'enabled',
       sq2: 'enabled',

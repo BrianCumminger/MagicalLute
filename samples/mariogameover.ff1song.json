@@ -4,6 +4,15 @@
   "barFrames": 64,
   "barOffsetFrames": 0,
   "beatDivisions": 4,
+  "barEvents": [
+    {
+      "frame": 0,
+      "barFrames": 64,
+      "offsetFrames": 0,
+      "subdivisions": 4,
+      "beatUnit": 4
+    }
+  ],
   "channelModes": {
     "sq1": "enabled",
     "sq2": "enabled",

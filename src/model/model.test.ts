@@ -20,8 +20,11 @@ import {
   deserializeSong,
   engineFrameToTimelineFrame,
   ff1ToPitch,
+  findNearestBarLineFrame,
   findTempoMatches,
   formatPitchName,
+  getBarLinesInRange,
+  getBarSectionAtFrame,
   getSortedTempoDurations,
   getTempoDurations,
   getTempoStepGcd,
@@ -35,7 +38,9 @@ import {
   serializeSong,
   snapToValidDuration,
   stepDuration,
+  stepToAdjacentBarLine,
   timelineFrameToEngineFrame,
+  type BarChangeEvent,
   type Song,
   type StorageLike,
 } from './index.ts';
@@ -357,6 +362,7 @@ describe('JSON & localStorage persistence', () => {
     const song: Song = {
       ...base,
       barFrames: 48,
+      barEvents: [{ frame: 0, barFrames: 48, offsetFrames: 0, subdivisions: 4, beatUnit: 4 }],
       channelModes: { sq1: 'enabled', sq2: 'dimmed', tri: 'disabled' },
       loop: { startFrame: 16, endFrame: 96 },
       tracks: {
@@ -943,6 +949,67 @@ describe('FF1 bytecode export optimizer', () => {
     expect(reimported.tracks.sq1.notes).toHaveLength(16);
     expect(reimported.tracks.tri.notes).toHaveLength(1);
   });
+
+  it('trims trailing intro rests before a pure-silence $D0 loop (including imported channel hex)', () => {
+    // Reproduce the exact Sq2 channel (27 B with unreachable $FF) paired with a Sq1 track
+    // whose $D0 loop begins 54 frames later (at frame 306 = 252 + 54).
+    const loaded = loadHexTracks({
+      sq1BaseHex: '8100',
+      sq2BaseHex: '8600',
+      triBaseHex: '8B00',
+      // Sq1: 306f intro (96+96+96+18? use 96+96+96+12+6 = 306f) then 96f $D0 loop at $810A
+      sq1Hex: 'FE E0 F8 08 D9 00 20 40 56 78 90 D0 0A 81',
+      sq2Hex: 'FEE0F80CDA04C6D974C64496C8B6C896C884A484C874C2D01686FF',
+      triHex: '',
+    });
+
+    const imported = decompileTracks(loaded.memory, loaded.pointers, loaded.active);
+    expect(imported.loop).toEqual({ startFrame: 306, endFrame: 402 });
+
+    const exported = compileSong(imported, {
+      targetBases: { sq1: 0x8100, sq2: 0x8600, tri: 0x8b00 },
+      optimize: true,
+    });
+
+    // Trailing intro rests (C2 C8) are stripped and folded directly into C0 D0 16 86 (26 B total!)
+    expect(exported.hex.sq2).toBe('FEE0F80CDA04C6D974C64496C8B6C896C884A484C874C0D01686');
+    expect(exported.tracks.sq2.length).toBe(26);
+    expect(exported.optimization!.trailingSilenceLooped.sq2).toBe(true);
+
+    // Also verify exact APU parity on a Triangle track with intro rests before a silent $D0 loop,
+    // and verify a Square channel with a mid-tail envelope change inside $D0 is NOT folded.
+    const base = createEmptySong('Silent D0 Parity');
+    const song: Song = {
+      ...base,
+      loop: { startFrame: 128, endFrame: 224 },
+      tracks: {
+        sq1: {
+          notes: [
+            { id: 's0', startFrame: 0, durationFrames: 64, pitch: 60 },
+            { id: 's1', startFrame: 128, durationFrames: 96, pitch: 64 },
+          ],
+          envelopeEvents: base.tracks.sq1.envelopeEvents,
+        },
+        sq2: {
+          notes: [{ id: 'q0', startFrame: 0, durationFrames: 32, pitch: 55 }],
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 0 },
+            { frame: 0, kind: 'speed', value: 8 },
+            { frame: 128, kind: 'pattern', value: 4 }, // envelope swell inside silent loop -> do not fold!
+          ],
+        },
+        tri: {
+          // Stops at frame 48 -> 80f (C1 C5) intro silence + 96f silent $D0 loop -> folds cleanly to C0 D0 <self>!
+          notes: [{ id: 't0', startFrame: 0, durationFrames: 48, pitch: 36 }],
+        },
+      },
+    };
+
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 500);
+    expect(optimized.optimization!.trailingSilenceLooped.tri).toBe(true);
+    expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length);
+    expect(optimized.optimization!.trailingSilenceLooped.sq2).toBe(false);
+  });
 });
 
 function createDummyFf1Rom(): Uint8Array {
@@ -1089,5 +1156,110 @@ describe('FF1 ROM Bank 0D patcher', () => {
 
     clearBaseRomFromLocalStorage('rom-test', storage);
     expect(loadBaseRomFromLocalStorage('rom-test', storage)).toBeNull();
+  });
+});
+
+describe('bar-grid multi-section bar lines & persistence', () => {
+  it('generates bar lines, free-time offsets, stepping, and nearest-snapping across sections', () => {
+    // Section 0 @ frame 0: 4/4 (64f, offset 0, 4 subdivisions) -> bars at 0 (Bar 1), 64 (Bar 2)
+    // Section 1 @ frame 128: 12f free-time offset + 3/4 (48f, 3 subdivisions) ->
+    //   free-time marker at 128, then regular bars at 140 (Bar 3), 188 (Bar 4), 236 (Bar 5)
+    const events: BarChangeEvent[] = [
+      { frame: 0, barFrames: 64, offsetFrames: 0, subdivisions: 4, beatUnit: 4 },
+      { frame: 128, barFrames: 48, offsetFrames: 12, subdivisions: 3, beatUnit: 4 },
+    ];
+
+    expect(getBarSectionAtFrame(events, 0)).toEqual(events[0]);
+    expect(getBarSectionAtFrame(events, 127)).toEqual(events[0]);
+    expect(getBarSectionAtFrame(events, 128)).toEqual(events[1]);
+    expect(getBarSectionAtFrame(events, 200)).toEqual(events[1]);
+
+    const marks = getBarLinesInRange(events, 0, 240);
+    expect(
+      marks.map((m) => ({
+        frame: m.frame,
+        barNumber: m.barNumber,
+        subdivisions: m.subdivisions,
+        isPickupStart: m.isPickupStart,
+      })),
+    ).toEqual([
+      { frame: 0, barNumber: 1, subdivisions: 4, isPickupStart: false },
+      { frame: 64, barNumber: 2, subdivisions: 4, isPickupStart: false },
+      { frame: 128, barNumber: null, subdivisions: 1, isPickupStart: true },
+      { frame: 140, barNumber: 3, subdivisions: 3, isPickupStart: false },
+      { frame: 188, barNumber: 4, subdivisions: 3, isPickupStart: false },
+      { frame: 236, barNumber: 5, subdivisions: 3, isPickupStart: false },
+    ]);
+
+    // Forward stepping crosses section start & free-time offset cleanly
+    expect(stepToAdjacentBarLine(events, 0, 1)).toBe(64);
+    expect(stepToAdjacentBarLine(events, 64, 1)).toBe(128);
+    expect(stepToAdjacentBarLine(events, 128, 1)).toBe(140);
+    expect(stepToAdjacentBarLine(events, 140, 1)).toBe(188);
+
+    // Backward stepping mirrors forward stops
+    expect(stepToAdjacentBarLine(events, 188, -1)).toBe(140);
+    expect(stepToAdjacentBarLine(events, 140, -1)).toBe(128);
+    expect(stepToAdjacentBarLine(events, 128, -1)).toBe(64);
+    expect(stepToAdjacentBarLine(events, 64, -1)).toBe(0);
+    expect(stepToAdjacentBarLine(events, 0, -1)).toBe(0);
+
+    // Nearest bar line snapping finds boundaries across sections
+    expect(findNearestBarLineFrame(events, 126)).toBe(128);
+    expect(findNearestBarLineFrame(events, 138)).toBe(140);
+    expect(findNearestBarLineFrame(events, 186)).toBe(188);
+  });
+
+  it('classifies note values accurately across odd and compound time signatures (7/4, 3/4, 6/8)', () => {
+    // 7/4 with barLength = 224f -> quarter = 32f, half = 64f, eighth = 16f, 16th = 8f, 32nd = 4f, dotted quarter = 48f
+    expect(classifyBarRelativeDuration(64, 224, 7, 4).kind).toBe('half');
+    expect(classifyBarRelativeDuration(48, 224, 7, 4).kind).toBe('dotted-quarter');
+    expect(classifyBarRelativeDuration(32, 224, 7, 4).kind).toBe('quarter');
+    expect(classifyBarRelativeDuration(24, 224, 7, 4).kind).toBe('dotted-eighth');
+    expect(classifyBarRelativeDuration(16, 224, 7, 4).kind).toBe('eighth');
+    expect(classifyBarRelativeDuration(8, 224, 7, 4).kind).toBe('sixteenth');
+    expect(classifyBarRelativeDuration(4, 224, 7, 4).kind).toBe('thirtysecond');
+
+    // 3/4 with barLength = 48f -> dotted half = 48f, quarter = 16f, 8th = 8f
+    expect(classifyBarRelativeDuration(48, 48, 3, 4).kind).toBe('dotted-half');
+    expect(classifyBarRelativeDuration(16, 48, 3, 4).kind).toBe('quarter');
+    expect(classifyBarRelativeDuration(8, 48, 3, 4).kind).toBe('eighth');
+
+    // 6/8 with barLength = 48f -> dotted quarter = 24f, quarter = 16f, 8th = 8f, 16th = 4f
+    expect(classifyBarRelativeDuration(24, 48, 6, 8).kind).toBe('dotted-quarter');
+    expect(classifyBarRelativeDuration(16, 48, 6, 8).kind).toBe('quarter');
+    expect(classifyBarRelativeDuration(8, 48, 6, 8).kind).toBe('eighth');
+    expect(classifyBarRelativeDuration(4, 48, 6, 8).kind).toBe('sixteenth');
+  });
+
+  it('migrates legacy JSON without barEvents and round-trips multi-section barEvents', () => {
+    const song = createEmptySong('Multi-Meter');
+    const multi: Song = {
+      ...song,
+      barFrames: 64,
+      barOffsetFrames: 8,
+      beatDivisions: 4,
+      barEvents: [
+        { frame: 0, barFrames: 64, offsetFrames: 8, subdivisions: 4, beatUnit: 4 },
+        { frame: 136, barFrames: 48, offsetFrames: 16, subdivisions: 6, beatUnit: 8 },
+      ],
+    };
+
+    const roundTripped = deserializeSong(serializeSong(multi));
+    expect(roundTripped.barEvents).toEqual(multi.barEvents);
+    expect(roundTripped.barFrames).toBe(64);
+    expect(roundTripped.barOffsetFrames).toBe(8);
+    expect(roundTripped.beatDivisions).toBe(4);
+
+    // Simulate an older project file saved before barEvents existed
+    const legacyObj = JSON.parse(serializeSong(multi)) as Record<string, unknown>;
+    delete legacyObj.barEvents;
+    legacyObj.barFrames = 48;
+    legacyObj.barOffsetFrames = 12;
+    legacyObj.beatDivisions = 3;
+    const migrated = deserializeSong(JSON.stringify(legacyObj));
+    expect(migrated.barEvents).toEqual([
+      { frame: 0, barFrames: 48, offsetFrames: 12, subdivisions: 3, beatUnit: 4 },
+    ]);
   });
 });

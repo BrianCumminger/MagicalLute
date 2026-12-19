@@ -6,6 +6,7 @@ export {
   computeMovedChannelNotes,
   computeResizedChannelNotes,
   mergeMonophonicNotes,
+  type CopiedNote,
   type SongStoreListener,
   type SongStoreOptions,
   type SongStoreSnapshot,

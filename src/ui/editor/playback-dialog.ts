@@ -2,7 +2,10 @@ import type { NoteAuditioner, SongStore } from '../../editor/index.ts';
 import {
   FRAMES_PER_MINUTE,
   findTempoMatches,
+  getBarSectionAtFrame,
   getTempoAtFrame,
+  normalizeBeatUnit,
+  type BeatUnit,
   type SubdivisionStatus,
   type TempoCandidate,
 } from '../../model/index.ts';
@@ -14,7 +17,11 @@ export interface SelectionBounds {
 }
 
 export interface PlaybackDialogController {
-  openInsert(frame: number, defaultAction: 'tempo' | 'loop', selection: SelectionBounds | null): void;
+  openInsert(
+    frame: number,
+    defaultAction: 'tempo' | 'loop' | 'bar',
+    selection: SelectionBounds | null,
+  ): void;
   openEdit(hit: EventChipHit): void;
   isOpen(): boolean;
 }
@@ -22,6 +29,7 @@ export interface PlaybackDialogController {
 type PlaybackEditTarget =
   | { readonly mode: 'insert' }
   | { readonly mode: 'edit-tempo'; readonly originalFrame: number }
+  | { readonly mode: 'edit-bar'; readonly originalFrame: number }
   | { readonly mode: 'edit-infinite-loop' }
   | { readonly mode: 'edit-finite-loop'; readonly loopId: string };
 
@@ -63,6 +71,7 @@ export function createPlaybackDialogController(
   const bpmInput = dialog.querySelector<HTMLInputElement>('[data-pb-bpm]')!;
   const tapBtn = dialog.querySelector<HTMLButtonElement>('[data-pb-tap]')!;
   const beatsPerBarInput = dialog.querySelector<HTMLInputElement>('[data-pb-beats-per-bar]')!;
+  const beatUnitSelect = dialog.querySelector<HTMLSelectElement>('[data-pb-beat-unit]')!;
   const reqEighth = dialog.querySelector<HTMLInputElement>('[data-pb-req="eighth"]')!;
   const reqSixteenth = dialog.querySelector<HTMLInputElement>('[data-pb-req="sixteenth"]')!;
   const reqThirtysecond = dialog.querySelector<HTMLInputElement>('[data-pb-req="thirtysecond"]')!;
@@ -82,6 +91,13 @@ export function createPlaybackDialogController(
   const loopEndInput = dialog.querySelector<HTMLInputElement>('[data-pb-loop-end]')!;
   const loopCountSelect = dialog.querySelector<HTMLSelectElement>('[data-pb-loop-count]')!;
 
+  // Bar lines change elements
+  const barSection = dialog.querySelector<HTMLElement>('[data-pb-bar-section]')!;
+  const barLengthInput = dialog.querySelector<HTMLInputElement>('[data-pb-bar-length]')!;
+  const barOffsetInput = dialog.querySelector<HTMLInputElement>('[data-pb-bar-offset]')!;
+  const barSubdivisionsInput = dialog.querySelector<HTMLInputElement>('[data-pb-bar-subdivisions]')!;
+  const barBeatUnitSelect = dialog.querySelector<HTMLSelectElement>('[data-pb-bar-beat-unit]')!;
+
   const errorEl = dialog.querySelector<HTMLElement>('[data-pb-error]')!;
   const deleteBtn = dialog.querySelector<HTMLButtonElement>('[data-pb-delete]')!;
   const cancelBtn = dialog.querySelector<HTMLButtonElement>('[data-pb-cancel]')!;
@@ -96,11 +112,19 @@ export function createPlaybackDialogController(
     return Number.isFinite(parsed) && parsed >= 1 ? parsed : 4;
   }
 
+  function getBeatUnit(): BeatUnit {
+    return normalizeBeatUnit(Number.parseInt(beatUnitSelect.value, 10));
+  }
+
   function syncVisibility(): void {
-    const isTempo = actionSelect.value === 'tempo';
+    const action = actionSelect.value;
+    const isTempo = action === 'tempo';
+    const isLoop = action === 'loop';
+    const isBar = action === 'bar';
     tempoSection.hidden = !isTempo;
-    loopSection.hidden = isTempo;
-    frameWrap.hidden = !isTempo;
+    loopSection.hidden = !isLoop;
+    barSection.hidden = !isBar;
+    frameWrap.hidden = isLoop;
     dialog.classList.toggle('daw-dialog-tempo', isTempo);
     errorEl.hidden = true;
   }
@@ -108,10 +132,12 @@ export function createPlaybackDialogController(
   function updateSummaryAndTableStrip(): void {
     const hex = `$${(0xf9 + selectedTempoIndex).toString(16).toUpperCase()}`;
     const bpm = FRAMES_PER_MINUTE / Math.max(1, selectedBeatFrames);
-    const barFrames = selectedBeatFrames * getBeatsPerBar();
+    const beatsPerBar = getBeatsPerBar();
+    const beatUnit = getBeatUnit();
+    const barFrames = selectedBeatFrames * beatsPerBar;
 
     selectedSummaryEl.textContent = `Selected: Tempo ${selectedTempoIndex} (${hex}) — Beat ${selectedBeatFrames}f (${bpm.toFixed(1)} BPM)`;
-    syncBarLabel.textContent = `Also set Bar Length to ${barFrames}f (${getBeatsPerBar()} × ${selectedBeatFrames}f)`;
+    syncBarLabel.textContent = `Also set Bar Lines to ${barFrames}f (${beatsPerBar}/${beatUnit}, ${beatsPerBar} × ${selectedBeatFrames}f)`;
 
     for (const btn of quickTableBtns) {
       btn.classList.toggle('is-active', Number(btn.dataset.pbTableBtn) === selectedTempoIndex);
@@ -277,6 +303,7 @@ export function createPlaybackDialogController(
   });
 
   beatsPerBarInput.addEventListener('input', () => renderMatches());
+  beatUnitSelect.addEventListener('change', () => updateSummaryAndTableStrip());
 
   for (const el of [reqEighth, reqSixteenth, reqThirtysecond, reqDotted, reqTriplets]) {
     el.addEventListener('change', () => renderMatches());
@@ -312,6 +339,8 @@ export function createPlaybackDialogController(
   deleteBtn.addEventListener('click', () => {
     if (editTarget.mode === 'edit-tempo' && editTarget.originalFrame > 0) {
       store.removeTempoEvent(editTarget.originalFrame);
+    } else if (editTarget.mode === 'edit-bar' && editTarget.originalFrame > 0) {
+      store.removeBarEvent(editTarget.originalFrame);
     } else if (editTarget.mode === 'edit-infinite-loop') {
       store.setLoop(null);
     } else if (editTarget.mode === 'edit-finite-loop') {
@@ -335,8 +364,36 @@ export function createPlaybackDialogController(
       }
       store.setTempoEvent(frame, selectedTempoIndex);
       if (syncBarCheck.checked) {
-        store.setBarFrames(selectedBeatFrames * getBeatsPerBar());
+        const beatsPerBar = getBeatsPerBar();
+        const beatUnit = getBeatUnit();
+        const existingBar = store.getSnapshot().song.barEvents.find((ev) => ev.frame === frame);
+        const offsetFrames = existingBar ? existingBar.offsetFrames : 0;
+        store.setBarEvent(frame, selectedBeatFrames * beatsPerBar, offsetFrames, beatsPerBar, beatUnit);
       }
+      dialog.close();
+      return;
+    }
+
+    if (actionSelect.value === 'bar') {
+      const frame = Math.max(0, Number.parseInt(frameInput.value, 10) || 0);
+      const barLength = Number.parseInt(barLengthInput.value, 10);
+      const barOffset = Number.parseInt(barOffsetInput.value, 10);
+      const barSubdivisions = Number.parseInt(barSubdivisionsInput.value, 10);
+      const barBeatUnit = normalizeBeatUnit(Number.parseInt(barBeatUnitSelect.value, 10));
+      if (
+        editTarget.mode === 'edit-bar' &&
+        editTarget.originalFrame > 0 &&
+        editTarget.originalFrame !== frame
+      ) {
+        store.removeBarEvent(editTarget.originalFrame);
+      }
+      store.setBarEvent(
+        frame,
+        Number.isFinite(barLength) ? barLength : 64,
+        Number.isFinite(barOffset) ? barOffset : 0,
+        Number.isFinite(barSubdivisions) ? barSubdivisions : 4,
+        barBeatUnit,
+      );
       dialog.close();
       return;
     }
@@ -344,9 +401,10 @@ export function createPlaybackDialogController(
     // Loop (infinite $D0 when count === 0, finite $D1-$D7 when count in 1..7)
     const song = store.getSnapshot().song;
     const startFrame = Math.max(0, Number.parseInt(loopStartInput.value, 10) || 0);
+    const activeBar = getBarSectionAtFrame(song.barEvents, startFrame);
     const endFrame = Math.max(
       startFrame + 1,
-      Number.parseInt(loopEndInput.value, 10) || startFrame + song.barFrames,
+      Number.parseInt(loopEndInput.value, 10) || startFrame + activeBar.barFrames,
     );
     const repeatCount = Math.max(0, Math.min(7, Number.parseInt(loopCountSelect.value, 10) || 0));
 
@@ -379,9 +437,12 @@ export function createPlaybackDialogController(
 
   function initTempoPickerState(tempoIndex: number, frame: number): void {
     const song = store.getSnapshot().song;
+    const activeBar = getBarSectionAtFrame(song.barEvents, frame);
     selectedTempoIndex = tempoIndex;
+    beatsPerBarInput.value = String(activeBar.subdivisions);
+    beatUnitSelect.value = String(activeBar.beatUnit);
     const beatsPerBar = getBeatsPerBar();
-    const impliedBeat = Math.round(song.barFrames / beatsPerBar);
+    const impliedBeat = Math.round(activeBar.barFrames / beatsPerBar);
     const tableMatches = findTempoMatches({ targetBpm: null, beatsPerBar }).filter(
       (m) => m.tempoIndex === tempoIndex,
     );
@@ -397,10 +458,11 @@ export function createPlaybackDialogController(
   return {
     openInsert(
       frame: number,
-      defaultAction: 'tempo' | 'loop',
+      defaultAction: 'tempo' | 'loop' | 'bar',
       selection: SelectionBounds | null,
     ): void {
       const song = store.getSnapshot().song;
+      const activeBar = getBarSectionAtFrame(song.barEvents, frame);
       editTarget = { mode: 'insert' };
       titleEl.textContent = 'Insert Playback Event';
       actionWrap.hidden = false;
@@ -412,8 +474,13 @@ export function createPlaybackDialogController(
       const currentTempo = getTempoAtFrame(song.tempoEvents, frame);
       initTempoPickerState(currentTempo, frame);
 
+      barLengthInput.value = String(activeBar.barFrames);
+      barOffsetInput.value = '0';
+      barSubdivisionsInput.value = String(activeBar.subdivisions);
+      barBeatUnitSelect.value = String(activeBar.beatUnit);
+
       loopStartInput.value = String(selection ? selection.startFrame : frame);
-      loopEndInput.value = String(selection ? selection.endFrame : frame + song.barFrames);
+      loopEndInput.value = String(selection ? selection.endFrame : frame + activeBar.barFrames);
       loopCountSelect.value = song.loop === null ? '0' : '1';
 
       deleteBtn.hidden = true;
@@ -434,6 +501,19 @@ export function createPlaybackDialogController(
         frameInput.disabled = hit.frame === 0;
         initTempoPickerState(hit.value, hit.frame);
         deleteBtn.hidden = hit.frame === 0;
+      } else if (hit.kind === 'bar') {
+        const ev = song.barEvents.find((e) => e.frame === hit.frame);
+        if (!ev) return;
+        editTarget = { mode: 'edit-bar', originalFrame: ev.frame };
+        titleEl.textContent = 'Edit Bar Lines Change';
+        actionSelect.value = 'bar';
+        frameInput.value = String(ev.frame);
+        frameInput.disabled = ev.frame === 0;
+        barLengthInput.value = String(ev.barFrames);
+        barOffsetInput.value = String(ev.offsetFrames);
+        barSubdivisionsInput.value = String(ev.subdivisions);
+        barBeatUnitSelect.value = String(ev.beatUnit);
+        deleteBtn.hidden = ev.frame === 0;
       } else if (hit.kind === 'loop-infinite' && song.loop) {
         editTarget = { mode: 'edit-infinite-loop' };
         titleEl.textContent = 'Edit Infinite Loop ($D0)';

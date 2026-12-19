@@ -202,4 +202,81 @@ describe('SongStore', () => {
     expect(store.getSnapshot().song.tracks.tri.notes).toHaveLength(7);
     expect(store.getSnapshot().song.tempoEvents).toHaveLength(4);
   });
+
+  it('manages multi-section barEvents targeted by playhead frame without recompiling', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Meter Sections'),
+      persistToStorage: false,
+    });
+    store.insertNote('sq1', 0, 16, 60);
+    const compiledBefore = store.getSnapshot().compiled;
+
+    // Add a mid-song bar change at frame 128 (3/4 with 12f free-time offset)
+    store.setBarEvent(128, 48, 12, 3, 4);
+    expect(store.getSnapshot().song.barEvents).toEqual([
+      { frame: 0, barFrames: 64, offsetFrames: 0, subdivisions: 4, beatUnit: 4 },
+      { frame: 128, barFrames: 48, offsetFrames: 12, subdivisions: 3, beatUnit: 4 },
+    ]);
+
+    // Modifying toolbar controls while playhead is at frame 160 updates section 128 only
+    store.setBarFrames(72, 160);
+    store.setBarOffsetFrames(16, 160);
+    store.setBarSubdivisions(6, 160);
+    store.setBarBeatUnit(8, 160);
+    expect(store.getSnapshot().song.barEvents).toEqual([
+      { frame: 0, barFrames: 64, offsetFrames: 0, subdivisions: 4, beatUnit: 4 },
+      { frame: 128, barFrames: 72, offsetFrames: 16, subdivisions: 6, beatUnit: 8 },
+    ]);
+    // Frame-0 section and legacy mirrors remain untouched
+    expect(store.getSnapshot().song.barFrames).toBe(64);
+    expect(store.getSnapshot().song.beatDivisions).toBe(4);
+
+    // Updating subdivisions at frame 0 updates section 0 and beatDivisions mirror
+    store.setBarSubdivisions(3, 32);
+    expect(store.getSnapshot().song.barEvents[0].subdivisions).toBe(3);
+    expect(store.getSnapshot().song.beatDivisions).toBe(3);
+
+    // Frame 0 bar event cannot be removed, mid-song bar event can
+    store.removeBarEvent(0);
+    expect(store.getSnapshot().song.barEvents).toHaveLength(2);
+    store.removeBarEvent(128);
+    expect(store.getSnapshot().song.barEvents).toHaveLength(1);
+
+    // None of the visual bar-grid edits should trigger bytecode recompilation
+    expect(store.getSnapshot().compiled).toBe(compiledBefore);
+  });
+
+  it('pastes copied single-channel notes at the target frame with monophony, pitch clamping, and single undo', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Copy Paste'),
+      persistToStorage: false,
+    });
+    store.insertNote('sq1', 0, 16, 60);
+    store.insertNote('sq1', 24, 16, 67);
+    store.insertNote('sq2', 56, 32, 55); // existing note that will be partially trimmed by paste at 64
+
+    const copied = [
+      { offsetFrame: 0, durationFrames: 16, pitch: 60 },
+      { offsetFrame: 24, durationFrames: 16, pitch: 67 },
+    ];
+
+    // Paste into Sq2 at frame 64 -> trims existing 56..88 note to 56..64 and inserts 64..80, 88..104
+    const pastedIds = store.pasteNotes('sq2', 64, copied);
+    expect(pastedIds).toHaveLength(2);
+    expect(store.getSnapshot().song.tracks.sq2.notes.map((n) => [n.startFrame, n.durationFrames, n.pitch])).toEqual([
+      [56, 8, 55],
+      [64, 16, 60],
+      [88, 16, 67],
+    ]);
+
+    // Single Undo restores Sq2 completely
+    expect(store.undo()).toBe(true);
+    expect(store.getSnapshot().song.tracks.sq2.notes.map((n) => [n.startFrame, n.durationFrames, n.pitch])).toEqual([
+      [56, 32, 55],
+    ]);
+
+    // Pasting high square notes into Triangle clamps pitch to Triangle's max (83)
+    store.pasteNotes('tri', 0, [{ offsetFrame: 0, durationFrames: 16, pitch: 95 }]);
+    expect(store.getSnapshot().song.tracks.tri.notes[0].pitch).toBe(83);
+  });
 });

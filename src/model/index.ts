@@ -10,6 +10,8 @@ export {
   getTempoAtFrame,
   isPitchInRange,
   pitchToFf1,
+  type BarChangeEvent,
+  type BeatUnit,
   type ChannelMode,
   type EnvelopeEventKind,
   type FiniteLoop,
@@ -23,6 +25,19 @@ export {
   type TempoEvent,
   type TriangleTrackModel,
 } from './song-types.ts';
+
+export {
+  clampBarFrames,
+  clampBarOffsetFrames,
+  clampBarSubdivisions,
+  findNearestBarLineFrame,
+  getBarLinesInRange,
+  getBarSectionAtFrame,
+  normalizeBarEvents,
+  normalizeBeatUnit,
+  stepToAdjacentBarLine,
+  type BarLineMark,
+} from './bar-grid.ts';
 
 export {
   engineFrameToTimelineFrame,

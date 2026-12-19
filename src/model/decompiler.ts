@@ -167,12 +167,25 @@ export function decompileTracks(
     collapseTempoEvents(fullTempoEvents, sharedLoops, collapsedTargetEnd),
   );
 
+  const barFrames = options.barFrames ?? 64;
+  const barOffsetFrames = options.barOffsetFrames ?? 0;
+  const beatDivisions = options.beatDivisions ?? 4;
+
   return {
     version: SONG_SCHEMA_VERSION,
     title: options.title ?? 'Imported Song',
-    barFrames: options.barFrames ?? 64,
-    barOffsetFrames: options.barOffsetFrames ?? 0,
-    beatDivisions: options.beatDivisions ?? 4,
+    barFrames,
+    barOffsetFrames,
+    beatDivisions,
+    barEvents: [
+      {
+        frame: 0,
+        barFrames,
+        offsetFrames: barOffsetFrames,
+        subdivisions: beatDivisions,
+        beatUnit: 4,
+      },
+    ],
     channelModes: {
       sq1: 'enabled',
       sq2: 'enabled',

@@ -10,7 +10,7 @@ export interface OutputFilterOptions {
   enabled: boolean;
   /** High-pass cutoff in Hz (removes sub-bass rumble / DC). Default: 90 Hz. */
   highpassHz: number;
-  /** Low-pass cutoff in Hz (softens harsh square-wave upper harmonics). Default: 6000 Hz. */
+  /** Low-pass cutoff in Hz (softens harsh square-wave upper harmonics). Default: 8500 Hz. */
   lowpassHz: number;
 }
 

@@ -4,6 +4,22 @@
   "barFrames": 96,
   "barOffsetFrames": 48,
   "beatDivisions": 4,
+  "barEvents": [
+    {
+      "frame": 0,
+      "barFrames": 96,
+      "offsetFrames": 48,
+      "subdivisions": 4,
+      "beatUnit": 4
+    },
+    {
+      "frame": 912,
+      "barFrames": 96,
+      "offsetFrames": 90,
+      "subdivisions": 4,
+      "beatUnit": 4
+    }
+  ],
   "channelModes": {
     "sq1": "enabled",
     "sq2": "enabled",
@@ -883,49 +899,14 @@
           "value": 8
         },
         {
-          "frame": 240,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 240,
-          "kind": "speed",
-          "value": 8
-        },
-        {
-          "frame": 624,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 624,
-          "kind": "speed",
-          "value": 8
-        },
-        {
-          "frame": 744,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
           "frame": 744,
           "kind": "speed",
           "value": 4
         },
         {
           "frame": 816,
-          "kind": "pattern",
-          "value": 0
-        },
-        {
-          "frame": 816,
           "kind": "speed",
           "value": 8
-        },
-        {
-          "frame": 936,
-          "kind": "pattern",
-          "value": 0
         },
         {
           "frame": 936,
@@ -949,16 +930,6 @@
         },
         {
           "frame": 1386,
-          "kind": "speed",
-          "value": 6
-        },
-        {
-          "frame": 1578,
-          "kind": "pattern",
-          "value": 4
-        },
-        {
-          "frame": 1578,
           "kind": "speed",
           "value": 6
         }
@@ -1806,19 +1777,9 @@
           "value": 1
         },
         {
-          "frame": 240,
-          "kind": "speed",
-          "value": 8
-        },
-        {
           "frame": 624,
           "kind": "pattern",
           "value": 0
-        },
-        {
-          "frame": 624,
-          "kind": "speed",
-          "value": 8
         },
         {
           "frame": 744,
@@ -1826,19 +1787,9 @@
           "value": 2
         },
         {
-          "frame": 744,
-          "kind": "speed",
-          "value": 8
-        },
-        {
           "frame": 816,
           "kind": "pattern",
           "value": 0
-        },
-        {
-          "frame": 816,
-          "kind": "speed",
-          "value": 8
         },
         {
           "frame": 936,
@@ -1867,16 +1818,6 @@
         },
         {
           "frame": 1386,
-          "kind": "speed",
-          "value": 4
-        },
-        {
-          "frame": 1578,
-          "kind": "pattern",
-          "value": 14
-        },
-        {
-          "frame": 1578,
           "kind": "speed",
           "value": 4
         }

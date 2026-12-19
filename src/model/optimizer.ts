@@ -327,6 +327,19 @@ export function emitOptimizedChannelBytes(
         introSuffixFolded = true;
       }
     }
+
+    // 2b) Pure-silence $D0 folding: if the entire $D0 loop body on this channel is pure rests
+    // (with no envelope changes), drop any trailing intro rests right before it and jump straight
+    // into a 4-byte `$C0 $D0 <self>` infinite rest loop.
+    const silentTrimmed = tryFoldSilentInfiniteLoop(baseSegments, channel);
+    if (silentTrimmed !== null) {
+      const cand = emitSegmentsCore(channel, silentTrimmed, targetBase, false, true);
+      if (cand.bytes.length < best.bytes.length) {
+        best = cand;
+        infiniteLoopFolded = true;
+        trailingSilenceLooped = true;
+      }
+    }
   }
 
   // 3) 4-byte looping trailing silence ($C0 $D0 <self>) on shorter channels in non-looping songs.
@@ -412,6 +425,74 @@ function tryFoldIntroSuffixIntoLoop(
   }
 
   return foldedAny ? segments : null;
+}
+
+/**
+ * When a channel's entire `$D0` loop body consists solely of rests (with no envelope changes
+ * on Square channels), strips any trailing intro rests immediately preceding the loop so the
+ * channel can enter a 4-byte `$C0 $D0 <self>` infinite rest loop right after its last note.
+ */
+function tryFoldSilentInfiniteLoop(
+  inputSegments: readonly ChannelSegment[],
+  channel: ChannelId,
+): ChannelSegment[] | null {
+  const d0Idx = inputSegments.findIndex((s) => s.isInfiniteLoopStart);
+  if (d0Idx <= 0) return null;
+
+  const d0Atoms = flattenSegmentAtoms(inputSegments, d0Idx, inputSegments.length);
+  if (d0Atoms.length === 0) return null;
+
+  const tailPat = d0Atoms[0].envPattern;
+  const tailSpd = d0Atoms[0].envSpeed;
+  for (const atom of d0Atoms) {
+    if (atom.kind !== 'rest') return null;
+    if (channel !== 'tri' && (atom.envPattern !== tailPat || atom.envSpeed !== tailSpd)) {
+      return null;
+    }
+  }
+
+  // Trim any trailing rests from linear intro segments right before the silent $D0 loop.
+  const intro = inputSegments.slice(0, d0Idx).map((s) => ({
+    ...s,
+    isInfiniteLoopStart: false,
+  }));
+
+  while (intro.length > 0) {
+    const last = intro[intro.length - 1];
+    if (last.userFiniteRepeat !== undefined) break;
+
+    let end = last.atoms.length;
+    while (end > 0) {
+      const a = last.atoms[end - 1];
+      if (a.kind !== 'rest') break;
+      if (channel !== 'tri' && (a.envPattern !== tailPat || a.envSpeed !== tailSpd)) break;
+      end--;
+    }
+
+    if (end === 0) {
+      intro.pop();
+    } else {
+      if (end < last.atoms.length) {
+        intro[intro.length - 1] = { ...last, atoms: last.atoms.slice(0, end) };
+      }
+      break;
+    }
+  }
+
+  // Must leave at least one atom emitted before `$C0 $D0 <self>` so tempo is initialized.
+  if (intro.length === 0) return null;
+  const lastIntroAtoms = intro[intro.length - 1].atoms;
+  if (lastIntroAtoms.length === 0) return null;
+
+  // On Square channels, refuse to fold if an envelope change occurs right at the silent tail start.
+  if (channel !== 'tri') {
+    const prevAtom = lastIntroAtoms[lastIntroAtoms.length - 1];
+    if (prevAtom.envPattern !== tailPat || prevAtom.envSpeed !== tailSpd) {
+      return null;
+    }
+  }
+
+  return intro;
 }
 
 function tryTrimTrailingSilence(

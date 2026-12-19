@@ -1,5 +1,6 @@
 import { LUT_NOTE_LENGTHS, NTSC_FRAME_RATE } from '../engine/index.ts';
 import { getTempoDurations } from './durations.ts';
+import type { BeatUnit } from './song-types.ts';
 
 export const FRAMES_PER_MINUTE = NTSC_FRAME_RATE * 60;
 
@@ -206,17 +207,22 @@ const RELATIVE_RATIOS: readonly {
 ];
 
 /**
- * Classifies a frame duration relative to `barFrames` into a standard musical note value
- * (whole, half, quarter, dotted, triplet, etc.), falling back to `${frames}f` when not an
- * exact musical fraction of the bar. The `kind` token maps 1-to-1 to future SVG note icons.
+ * Classifies a frame duration relative to the active bar's time signature
+ * (`barFrames` spanning `subdivisions` beats of note value `1 / beatUnit`, e.g.
+ * 7/4 -> `barFrames = 224, subdivisions = 7, beatUnit = 4` -> quarter = 32f, 16th = 8f).
+ * Falls back to `${frames}f` when not an exact musical note value.
  */
 export function classifyBarRelativeDuration(
   frames: number,
   barFrames: number,
+  subdivisions = 4,
+  beatUnit: BeatUnit = 4,
 ): RelativeDurationLabel {
+  const subs = Math.max(1, Math.round(subdivisions));
+  const unit = Math.max(1, Math.round(beatUnit));
   if (barFrames > 0 && frames > 0) {
     for (const ratio of RELATIVE_RATIOS) {
-      if (frames * ratio.den === barFrames * ratio.num) {
+      if (frames * ratio.den * subs === barFrames * unit * ratio.num) {
         return {
           kind: ratio.kind,
           text: ratio.text,

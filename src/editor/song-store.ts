@@ -1,13 +1,21 @@
 import {
   CHANNEL_PITCH_RANGE,
   DEFAULT_STORAGE_KEY,
+  clampBarFrames,
+  clampBarOffsetFrames,
+  clampBarSubdivisions,
   compileSong,
   createLoopId,
   createNoteId,
+  getBarSectionAtFrame,
   loadSongFromLocalStorage,
+  normalizeBarEvents,
+  normalizeBeatUnit,
   removeRedundantSongData,
   saveSongToLocalStorage,
   validateFiniteLoops,
+  type BarChangeEvent,
+  type BeatUnit,
   type ChannelMode,
   type CompiledSong,
   type EnvelopeEventKind,
@@ -47,6 +55,13 @@ export interface SongStoreOptions {
   readonly storageKey?: string;
   readonly storage?: StorageLike;
   readonly persistToStorage?: boolean;
+}
+
+export interface CopiedNote {
+  /** Frame offset relative to the earliest copied note (>= 0). */
+  readonly offsetFrame: number;
+  readonly durationFrames: number;
+  readonly pitch: number;
 }
 
 /**
@@ -122,23 +137,102 @@ export class SongStore {
     );
   }
 
-  setBarFrames(barFrames: number): void {
-    const clamped = Math.max(4, Math.min(1024, Math.round(barFrames)));
-    if (clamped === this.song.barFrames) return;
-    this.commit({ ...this.song, barFrames: clamped }, true, false);
+  private commitBarEvents(nextEvents: readonly BarChangeEvent[]): void {
+    const normalized = normalizeBarEvents(
+      nextEvents,
+      this.song.barFrames,
+      this.song.barOffsetFrames,
+      this.song.beatDivisions,
+    );
+    const root = normalized[0];
+    this.commit(
+      {
+        ...this.song,
+        barFrames: root.barFrames,
+        barOffsetFrames: root.offsetFrames,
+        beatDivisions: root.subdivisions,
+        barEvents: normalized,
+      },
+      true,
+      false,
+    );
   }
 
-  setBarOffsetFrames(offsetFrames: number): void {
-    const clamped = Math.max(0, Math.min(1024, Math.round(offsetFrames)));
-    if (clamped === this.song.barOffsetFrames) return;
-    this.commit({ ...this.song, barOffsetFrames: clamped }, true, false);
+  /** Inserts or updates a bar-line section starting at `frame`. */
+  setBarEvent(
+    frame: number,
+    barFrames: number,
+    offsetFrames: number,
+    subdivisions: number,
+    beatUnit: BeatUnit = 4,
+  ): void {
+    const f = Math.max(0, Math.floor(frame));
+    const nextEvent: BarChangeEvent = {
+      frame: f,
+      barFrames: clampBarFrames(barFrames),
+      offsetFrames: clampBarOffsetFrames(offsetFrames),
+      subdivisions: clampBarSubdivisions(subdivisions),
+      beatUnit: normalizeBeatUnit(beatUnit),
+    };
+    const existing = this.song.barEvents.find((e) => e.frame === f);
+    if (
+      existing &&
+      existing.barFrames === nextEvent.barFrames &&
+      existing.offsetFrames === nextEvent.offsetFrames &&
+      existing.subdivisions === nextEvent.subdivisions &&
+      existing.beatUnit === nextEvent.beatUnit
+    ) {
+      return;
+    }
+    const filtered = this.song.barEvents.filter((e) => e.frame !== f);
+    this.commitBarEvents([...filtered, nextEvent]);
+  }
+
+  /** Removes a mid-song bar-line change event at `frame` (frame 0 is pinned). */
+  removeBarEvent(frame: number): void {
+    if (frame <= 0) return;
+    const next = this.song.barEvents.filter((e) => e.frame !== frame);
+    if (next.length === this.song.barEvents.length) return;
+    this.commitBarEvents(next);
+  }
+
+  /** Updates the bar length of whichever bar section governs `atFrame` (default frame 0). */
+  setBarFrames(barFrames: number, atFrame = 0): void {
+    const sec = getBarSectionAtFrame(this.song.barEvents, atFrame);
+    const clamped = clampBarFrames(barFrames);
+    if (clamped === sec.barFrames) return;
+    this.setBarEvent(sec.frame, clamped, sec.offsetFrames, sec.subdivisions, sec.beatUnit);
+  }
+
+  /** Updates the free-time / pickup offset of whichever bar section governs `atFrame` (default frame 0). */
+  setBarOffsetFrames(offsetFrames: number, atFrame = 0): void {
+    const sec = getBarSectionAtFrame(this.song.barEvents, atFrame);
+    const clamped = clampBarOffsetFrames(offsetFrames);
+    if (clamped === sec.offsetFrames) return;
+    this.setBarEvent(sec.frame, sec.barFrames, clamped, sec.subdivisions, sec.beatUnit);
+  }
+
+  /** Updates the beat count (time signature top number) of whichever bar section governs `atFrame`. */
+  setBarSubdivisions(subdivisions: number, atFrame = 0): void {
+    const sec = getBarSectionAtFrame(this.song.barEvents, atFrame);
+    const clamped = clampBarSubdivisions(subdivisions);
+    if (clamped === sec.subdivisions) return;
+    this.setBarEvent(sec.frame, sec.barFrames, sec.offsetFrames, clamped, sec.beatUnit);
+  }
+
+  /** Updates the beat note value (time signature bottom number: 2/4/8/16) of whichever bar section governs `atFrame`. */
+  setBarBeatUnit(beatUnit: number, atFrame = 0): void {
+    const sec = getBarSectionAtFrame(this.song.barEvents, atFrame);
+    const normalized = normalizeBeatUnit(beatUnit);
+    if (normalized === sec.beatUnit) return;
+    this.setBarEvent(sec.frame, sec.barFrames, sec.offsetFrames, sec.subdivisions, normalized);
   }
 
   /**
-   * Sets `barFrames` to the total frame span of a non-empty group of selected notes.
-   * Returns the new bar length, or null if selection is empty.
+   * Sets `barFrames` for the bar section governing `atFrame` to the total frame span of
+   * a non-empty group of selected notes. Returns the new bar length, or null if empty.
    */
-  setBarFramesFromSelection(selectedNotes: readonly SongNote[]): number | null {
+  setBarFramesFromSelection(selectedNotes: readonly SongNote[], atFrame = 0): number | null {
     if (selectedNotes.length === 0) return null;
     let minStart = Infinity;
     let maxEnd = 0;
@@ -149,8 +243,8 @@ export class SongStore {
     }
     const span = maxEnd - minStart;
     if (span <= 0) return null;
-    this.setBarFrames(span);
-    return this.song.barFrames;
+    this.setBarFrames(span, atFrame);
+    return getBarSectionAtFrame(this.song.barEvents, atFrame).barFrames;
   }
 
   setLoop(loop: SongLoop | null): string | null {
@@ -279,6 +373,31 @@ export class SongStore {
     const merged = mergeMonophonicNotes(this.song.tracks[channel].notes, [newNote]);
     this.commit(withChannelNotes(this.song, channel, merged), true);
     return id;
+  }
+
+  /**
+   * Pastes copied notes onto `channel` starting at `targetStartFrame`, clamping pitches
+   * to the target channel's valid range and enforcing FF1 monophony as a single undo step.
+   * Returns the IDs of the newly pasted notes.
+   */
+  pasteNotes(
+    channel: ChannelId,
+    targetStartFrame: number,
+    clipboard: readonly CopiedNote[],
+  ): string[] {
+    if (clipboard.length === 0) return [];
+    const baseFrame = Math.max(0, Math.floor(targetStartFrame));
+    const range = CHANNEL_PITCH_RANGE[channel];
+    const incoming: SongNote[] = clipboard.map((item) => ({
+      id: createNoteId(),
+      startFrame: baseFrame + Math.max(0, Math.floor(item.offsetFrame)),
+      durationFrames: Math.max(1, Math.floor(item.durationFrames)),
+      pitch: Math.max(range.min, Math.min(range.max, Math.round(item.pitch))),
+    }));
+
+    const merged = mergeMonophonicNotes(this.song.tracks[channel].notes, incoming);
+    this.commit(withChannelNotes(this.song, channel, merged), true);
+    return incoming.map((n) => n.id);
   }
 
   deleteNotes(channel: ChannelId, ids: ReadonlySet<string>): void {

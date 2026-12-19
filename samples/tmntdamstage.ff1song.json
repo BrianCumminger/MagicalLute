@@ -3,7 +3,30 @@
   "title": "TMNTDamStage",
   "barFrames": 96,
   "barOffsetFrames": 0,
-  "beatDivisions": 4,
+  "beatDivisions": 12,
+  "barEvents": [
+    {
+      "frame": 0,
+      "barFrames": 96,
+      "offsetFrames": 0,
+      "subdivisions": 12,
+      "beatUnit": 16
+    },
+    {
+      "frame": 768,
+      "barFrames": 72,
+      "offsetFrames": 0,
+      "subdivisions": 9,
+      "beatUnit": 16
+    },
+    {
+      "frame": 840,
+      "barFrames": 96,
+      "offsetFrames": 0,
+      "subdivisions": 12,
+      "beatUnit": 16
+    }
+  ],
   "channelModes": {
     "sq1": "enabled",
     "sq2": "enabled",
@@ -845,11 +868,6 @@
           "value": 2
         },
         {
-          "frame": 96,
-          "kind": "speed",
-          "value": 8
-        },
-        {
           "frame": 192,
           "kind": "pattern",
           "value": 11
@@ -873,11 +891,6 @@
           "frame": 1800,
           "kind": "pattern",
           "value": 3
-        },
-        {
-          "frame": 1800,
-          "kind": "speed",
-          "value": 8
         }
       ]
     },
@@ -1610,11 +1623,6 @@
           "frame": 192,
           "kind": "speed",
           "value": 4
-        },
-        {
-          "frame": 936,
-          "kind": "pattern",
-          "value": 14
         },
         {
           "frame": 936,
