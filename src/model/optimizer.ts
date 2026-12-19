@@ -35,6 +35,10 @@ export interface OptimizedTrackResult {
   readonly autoLoopsInserted: number;
   /** True if the entire $D0 infinite loop body was folded to a shorter exact period. */
   readonly infiniteLoopFolded: boolean;
+  /** True if matching intro suffix atoms were folded into the $D0 loop body. */
+  readonly introSuffixFolded: boolean;
+  /** True if trailing silence on a shorter non-looping track used a 4-byte `$C0 $D0 <self>` loop. */
+  readonly trailingSilenceLooped: boolean;
 }
 
 interface ChannelEmitState {
@@ -125,33 +129,200 @@ export function pruneRedundantEnvelopeEvents(
  * Emits size-optimized FF1 bytecode for a single channel:
  * - Prunes redundant tempo, envelope pattern/speed, and octave re-emissions across loop boundaries.
  * - Folds fully periodic `$D0` loop bodies to their shortest exact period on this channel.
+ * - Folds matching intro suffixes into the `$D0` loop body (shifting `$D0` earlier).
  * - Finds the globally byte-minimal set of non-overlapping per-track `$D1-$D7` loops in every
  *   linear segment via 1D dynamic programming.
+ * - Replaces long trailing silence on shorter non-looping (`$FF`) tracks with a 4-byte
+ *   `$C0 $D0 <self>` loop when another channel emits `$FF` at `totalFrames`.
  */
 export function emitOptimizedChannelBytes(
   channel: ChannelId,
   inputSegments: readonly ChannelSegment[],
   targetBase: number,
   hasInfiniteLoop: boolean,
+  allowTrailingSilenceLoop = false,
 ): OptimizedTrackResult {
-  const segments = inputSegments.slice();
+  const baseSegments = inputSegments.slice();
   let infiniteLoopFolded = false;
 
-  // Optional $D0 infinite-loop period folding: if the entire $D0 region on this channel is a single
+  // 1) $D0 infinite-loop period folding: if the entire $D0 region on this channel is a single
   // linear segment made of exact repetitions of a shorter period P, loop just P infinitely.
-  const d0Idx = hasInfiniteLoop ? segments.findIndex((s) => s.isInfiniteLoopStart) : -1;
-  if (d0Idx >= 0 && d0Idx === segments.length - 1 && !segments[d0Idx].userFiniteRepeat) {
-    const body = segments[d0Idx].atoms;
+  const d0Idx = hasInfiniteLoop ? baseSegments.findIndex((s) => s.isInfiniteLoopStart) : -1;
+  if (d0Idx >= 0 && d0Idx === baseSegments.length - 1 && !baseSegments[d0Idx].userFiniteRepeat) {
+    const body = baseSegments[d0Idx].atoms;
     const shortestPeriod = findShortestExactPeriod(body, channel);
     if (shortestPeriod > 0 && shortestPeriod < body.length) {
-      segments[d0Idx] = {
-        ...segments[d0Idx],
+      baseSegments[d0Idx] = {
+        ...baseSegments[d0Idx],
         atoms: body.slice(0, shortestPeriod),
       };
       infiniteLoopFolded = true;
     }
   }
 
+  let best = emitSegmentsCore(channel, baseSegments, targetBase, hasInfiniteLoop, false);
+  let introSuffixFolded = false;
+  let trailingSilenceLooped = false;
+
+  // 2) Intro-to-$D0 suffix folding: if atoms at the end of the intro match the end of the
+  // $D0 loop body, shift $D0 earlier and drop the duplicate tail. Keep only if strictly smaller.
+  if (hasInfiniteLoop) {
+    const foldedSegments = tryFoldIntroSuffixIntoLoop(baseSegments, channel);
+    if (foldedSegments !== null) {
+      const cand = emitSegmentsCore(channel, foldedSegments, targetBase, true, false);
+      if (cand.bytes.length < best.bytes.length) {
+        best = cand;
+        introSuffixFolded = true;
+      }
+    }
+  }
+
+  // 3) 4-byte looping trailing silence ($C0 $D0 <self>) on shorter channels in non-looping songs.
+  if (!hasInfiniteLoop && allowTrailingSilenceLoop && baseSegments.length > 0) {
+    const trimmed = tryTrimTrailingSilence(baseSegments, channel);
+    if (trimmed !== null) {
+      const cand = emitSegmentsCore(channel, trimmed, targetBase, false, true);
+      if (cand.bytes.length < best.bytes.length) {
+        best = cand;
+        trailingSilenceLooped = true;
+      }
+    }
+  }
+
+  return {
+    bytes: best.bytes,
+    autoLoopsInserted: best.autoLoopsInserted,
+    infiniteLoopFolded,
+    introSuffixFolded,
+    trailingSilenceLooped,
+  };
+}
+
+function tryFoldIntroSuffixIntoLoop(
+  inputSegments: readonly ChannelSegment[],
+  channel: ChannelId,
+): ChannelSegment[] | null {
+  const segments = inputSegments.slice();
+  let currentD0Idx = segments.findIndex((s) => s.isInfiniteLoopStart);
+  let foldedAny = false;
+
+  while (currentD0Idx > 0) {
+    const introSeg = segments[currentD0Idx - 1];
+    const d0StartSeg = segments[currentD0Idx];
+    const d0EndSeg = segments[segments.length - 1];
+    if (
+      introSeg.userFiniteRepeat !== undefined ||
+      d0StartSeg.userFiniteRepeat !== undefined ||
+      d0EndSeg.userFiniteRepeat !== undefined
+    ) {
+      break;
+    }
+
+    const intro = introSeg.atoms;
+    const loopEnd = d0EndSeg.atoms;
+    let k = 0;
+    while (
+      k < intro.length &&
+      k < loopEnd.length &&
+      atomsEqual(intro[intro.length - 1 - k], loopEnd[loopEnd.length - 1 - k], channel)
+    ) {
+      k++;
+    }
+    if (k === 0) break;
+
+    const moved = intro.slice(intro.length - k);
+    const nextIntro = intro.slice(0, intro.length - k);
+
+    if (currentD0Idx === segments.length - 1) {
+      segments[currentD0Idx] = {
+        ...d0StartSeg,
+        atoms: [...moved, ...loopEnd.slice(0, loopEnd.length - k)],
+      };
+    } else {
+      segments[currentD0Idx] = {
+        ...d0StartSeg,
+        atoms: [...moved, ...d0StartSeg.atoms],
+      };
+      segments[segments.length - 1] = {
+        ...d0EndSeg,
+        atoms: loopEnd.slice(0, loopEnd.length - k),
+      };
+    }
+
+    foldedAny = true;
+
+    if (nextIntro.length === 0) {
+      segments.splice(currentD0Idx - 1, 1);
+      currentD0Idx--;
+    } else {
+      segments[currentD0Idx - 1] = { ...introSeg, atoms: nextIntro };
+    }
+  }
+
+  return foldedAny ? segments : null;
+}
+
+function tryTrimTrailingSilence(
+  inputSegments: readonly ChannelSegment[],
+  channel: ChannelId,
+): ChannelSegment[] | null {
+  const lastIdx = inputSegments.length - 1;
+  const lastSeg = inputSegments[lastIdx];
+  if (lastSeg.userFiniteRepeat !== undefined || lastSeg.atoms.length < 4) {
+    return null;
+  }
+
+  const atoms = lastSeg.atoms;
+  let trailStart = atoms.length;
+
+  if (channel === 'tri') {
+    while (trailStart > 0 && atoms[trailStart - 1].kind === 'rest') {
+      trailStart--;
+    }
+  } else {
+    // On Square channels, only trim trailing rests that do NOT introduce a mid-tail envelope change.
+    const tailPat = atoms[atoms.length - 1].envPattern;
+    const tailSpd = atoms[atoms.length - 1].envSpeed;
+    while (
+      trailStart > 0 &&
+      atoms[trailStart - 1].kind === 'rest' &&
+      atoms[trailStart - 1].envPattern === tailPat &&
+      atoms[trailStart - 1].envSpeed === tailSpd
+    ) {
+      trailStart--;
+    }
+    // Verify the rest's envelope state matches the immediately preceding atom (no envelope switch at trailStart).
+    const prevAtom =
+      trailStart > 0
+        ? atoms[trailStart - 1]
+        : lastIdx > 0
+          ? inputSegments[lastIdx - 1].atoms[inputSegments[lastIdx - 1].atoms.length - 1]
+          : undefined;
+    if (!prevAtom || prevAtom.envPattern !== tailPat || prevAtom.envSpeed !== tailSpd) {
+      return null;
+    }
+  }
+
+  const trailCount = atoms.length - trailStart;
+  if (trailCount < 4) return null;
+  // Must have at least one atom emitted before the trailing silence loop (so tempo is initialized).
+  if (trailStart === 0 && lastIdx === 0) return null;
+
+  const trimmed = inputSegments.slice();
+  trimmed[lastIdx] = {
+    ...lastSeg,
+    atoms: atoms.slice(0, trailStart),
+  };
+  return trimmed;
+}
+
+function emitSegmentsCore(
+  channel: ChannelId,
+  segments: readonly ChannelSegment[],
+  targetBase: number,
+  hasInfiniteLoop: boolean,
+  endWithInfiniteRest: boolean,
+): { readonly bytes: Uint8Array; readonly autoLoopsInserted: number } {
   const bytes: number[] = [];
   const state: ChannelEmitState = {
     tempo: -1,
@@ -209,6 +380,10 @@ export function emitOptimizedChannelBytes(
   if (hasInfiniteLoop) {
     const targetAddr = (targetBase + loopTargetOffset) & 0xffff;
     bytes.push(0xd0, targetAddr & 0xff, (targetAddr >> 8) & 0xff);
+  } else if (endWithInfiniteRest) {
+    // 4-byte infinite rest loop ($C0 $D0 <self>); another active channel emits $FF at totalFrames.
+    const restAddr = (targetBase + bytes.length) & 0xffff;
+    bytes.push(0xc0, 0xd0, restAddr & 0xff, (restAddr >> 8) & 0xff);
   } else {
     bytes.push(0xff);
   }
@@ -216,7 +391,6 @@ export function emitOptimizedChannelBytes(
   return {
     bytes: Uint8Array.from(bytes),
     autoLoopsInserted,
-    infiniteLoopFolded,
   };
 }
 

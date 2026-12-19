@@ -288,6 +288,58 @@ describe('decompileTracks -> compileSong round-trip', () => {
       expect(r2.writes).toEqual(r1.writes);
     }
   });
+
+  it('preserves $D1-$D7 loops shared by all 3 channels while unrolling channel-specific loops', () => {
+    // Build a 3-channel song where:
+    // - [0..64): ALL 3 channels execute an identical $D1 loop (repeats 1 extra time = 128f unrolled)
+    // - [128..256): Only Triangle has a channel-specific $D1 loop (64f x2), while Sq1/Sq2 play straight through
+    // - Ends with $D0 looping back to 0
+    // In tempo $FE: length 5 = 16f, length 3 = 32f, length 1 = 64f.
+    const original = loadHexTracks({
+      sq1BaseHex: '8000',
+      sq2BaseHex: '9000',
+      triBaseHex: 'A000',
+      // Sq1: [0..64) 4x16f notes (05 25 45 75) looped x2 via $D1 -> $8005, then 4x32f notes [128..256), $D0 -> $8000
+      sq1Hex: 'FE E0 F8 08 D9 05 25 45 75 D1 05 80 03 43 73 93 D0 00 80',
+      // Sq2: [0..64) 2x32f notes (43 73) looped x2 via $D1 -> $9005, then 2x64f notes [128..256), $D0 -> $9000
+      sq2Hex: 'FE E2 F8 06 D9 43 73 D1 05 90 01 71 D0 00 90',
+      // Tri: [0..64) 2x32f notes (03 73) looped x2 via $D1 -> $A002 (SHARED!),
+      //      then [128..192) 2x32f notes (53 73) looped x2 via $D1 -> $A007 (TRI-ONLY!), $D0 -> $A000
+      triHex: 'FE D8 03 73 D1 02 A0 53 73 D1 07 A0 D0 00 A0',
+    });
+
+    const song = decompileTracks(original.memory, original.pointers, original.active, {
+      title: 'Shared vs Per-Channel Loops',
+    });
+
+    // Only the shared [0..64) $D1 loop is preserved; the Tri-only loop is unrolled!
+    expect(song.finiteLoops).toHaveLength(1);
+    expect(song.finiteLoops[0]).toMatchObject({
+      startFrame: 0,
+      endFrame: 64,
+      repeatCount: 1,
+    });
+    // Collapsed timeline length is 64 (shared loop body) + 128 (second section) = 192f
+    expect(song.loop).toEqual({ startFrame: 0, endFrame: 192 });
+    // Sq1 has 4 notes in [0..64) + 4 notes in [64..192) = 8 notes (not 12!)
+    expect(song.tracks.sq1.notes).toHaveLength(8);
+    // Tri has 2 notes in [0..64) + 4 unrolled notes in [64..192) = 6 notes
+    expect(song.tracks.tri.notes).toHaveLength(6);
+
+    // Recompiling must produce 100% identical 600-frame APU writes to the original hex!
+    const recompiled = compileSong(song);
+    const engOrig = new Ff1MusicEngine();
+    const engRound = new Ff1MusicEngine();
+    engOrig.load(original.memory, original.pointers, original.active);
+    engRound.load(recompiled.loaded.memory, recompiled.loaded.pointers, recompiled.loaded.active);
+
+    for (let f = 0; f < 600; f++) {
+      const r1 = engOrig.stepFrame();
+      const r2 = engRound.stepFrame();
+      expect(r2.stopped).toBe(r1.stopped);
+      expect(r2.writes).toEqual(r1.writes);
+    }
+  });
 });
 
 describe('JSON & localStorage persistence', () => {
@@ -638,5 +690,190 @@ describe('FF1 bytecode export optimizer', () => {
     const { unoptimized, optimized } = assertPlaybackIdentical(song, 600);
     expect(optimized.optimization!.autoLoopsInserted.tri).toBeGreaterThanOrEqual(1);
     expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length);
+  });
+
+  it('coalesces contiguous identical-pitch Triangle notes without merging Square re-triggers', () => {
+    const base = createEmptySong('Triangle Coalesce');
+    // Tempo 5 ($FE): 16f + 16f + 16f = 48f (single byte $02 instead of three $05 bytes!),
+    // followed by 48f + 48f = 96f (single byte $00!).
+    // On Sq1, back-to-back identical notes MUST NOT merge because each resets the envelope.
+    const song: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 's0', startFrame: 0, durationFrames: 16, pitch: 60 },
+            { id: 's1', startFrame: 16, durationFrames: 16, pitch: 60 },
+            { id: 's2', startFrame: 32, durationFrames: 16, pitch: 60 },
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: {
+          notes: [
+            { id: 't0', startFrame: 0, durationFrames: 16, pitch: 36 },
+            { id: 't1', startFrame: 16, durationFrames: 16, pitch: 36 },
+            { id: 't2', startFrame: 32, durationFrames: 16, pitch: 36 },
+            { id: 't3', startFrame: 48, durationFrames: 48, pitch: 43 },
+            { id: 't4', startFrame: 96, durationFrames: 48, pitch: 43 },
+          ],
+        },
+      },
+    };
+
+    const unopt = compileSong(song, { optimize: false });
+    const opt = compileSong(song, { optimize: true });
+
+    // Triangle shrunk from 5 note bytes (16+16+16 + 48+48) down to 2 note bytes (48 + 96) -> saves 3 bytes!
+    expect(opt.tracks.tri.length).toBe(unopt.tracks.tri.length - 3);
+    // Square 1 did NOT merge its 3 re-articulated C4 notes
+    expect(opt.tracks.sq1.length).toBe(unopt.tracks.sq1.length);
+
+    // Verify every single frame has identical frequency & volume on both Sq1 and Tri
+    const engRaw = new Ff1MusicEngine();
+    engRaw.load(unopt.loaded.memory, unopt.loaded.pointers, unopt.loaded.active);
+    const engOpt = new Ff1MusicEngine();
+    engOpt.load(opt.loaded.memory, opt.loaded.pointers, opt.loaded.active);
+
+    for (let f = 0; f < 160; f++) {
+      const r1 = engRaw.stepFrame();
+      const r2 = engOpt.stepFrame();
+      expect(r2.stopped).toBe(r1.stopped);
+      expect(r2.channels.sq1.freqTimer).toBe(r1.channels.sq1.freqTimer);
+      expect(r2.channels.sq1.volume).toBe(r1.channels.sq1.volume);
+      expect(r2.channels.tri.freqTimer).toBe(r1.channels.tri.freqTimer);
+      expect(r2.channels.tri.volume).toBe(r1.channels.tri.volume);
+      if (r1.stopped) break;
+    }
+  });
+
+  it('absorbs trailing Square rests into preceding Square notes without merging Triangle rests or crossing events', () => {
+    const base = createEmptySong('Square Rest Absorb');
+    // Tempo 5 ($FE):
+    // Sq1: 16f note + 16f gap (=32f, 1 byte instead of 2) + 16f note + 32f gap (=48f, 1 byte instead of 2),
+    //      then at frame 80 an envelope change blocks absorption of the 16f note at [64..80)?
+    //      Let's place: [0..16) + gap [16..32), [32..48) + gap [48..80), [80..96) + env change at 96 + gap [96..112), [112..128)
+    const song: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        sq1: {
+          notes: [
+            { id: 's0', startFrame: 0, durationFrames: 16, pitch: 60 },
+            { id: 's1', startFrame: 32, durationFrames: 16, pitch: 64 },
+            { id: 's2', startFrame: 80, durationFrames: 16, pitch: 67 },
+            { id: 's3', startFrame: 112, durationFrames: 16, pitch: 72 },
+          ],
+          envelopeEvents: [
+            { frame: 0, kind: 'pattern', value: 0 },
+            { frame: 0, kind: 'speed', value: 8 },
+            { frame: 96, kind: 'pattern', value: 4 }, // blocks absorbing gap [96..112) into s2!
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: {
+          // Triangle MUST keep its rest gaps so Triangle actually mutes during [16..32)!
+          notes: [
+            { id: 't0', startFrame: 0, durationFrames: 16, pitch: 36 },
+            { id: 't1', startFrame: 32, durationFrames: 16, pitch: 43 },
+          ],
+        },
+      },
+    };
+
+    const unopt = compileSong(song, { optimize: false });
+    const opt = compileSong(song, { optimize: true });
+
+    // Sq1 absorbed both gaps [16..32) and [48..80) -> saved 2 bytes (but kept [96..112) separate after env change)
+    expect(opt.tracks.sq1.length).toBe(unopt.tracks.sq1.length - 2);
+
+    // Verify Triangle still mutes (volume === 0) during frames 16..31!
+    const engOpt = new Ff1MusicEngine();
+    engOpt.load(opt.loaded.memory, opt.loaded.pointers, opt.loaded.active);
+    for (let f = 0; f < 40; f++) {
+      const res = engOpt.stepFrame();
+      if (f >= 16 && f < 32) {
+        expect(res.channels.tri.volume).toBe(0);
+      } else if (f < 16) {
+        expect(res.channels.tri.volume).toBe(15);
+      }
+    }
+  });
+
+  it('folds matching intro suffixes into the $D0 loop body with 100% identical APU parity', () => {
+    const base = createEmptySong('Intro Suffix Fold');
+    // Intro [0..64): C4 (0..16), D4 (16..32), E4 (32..48), G4 (48..64)
+    // $D0 loop [64..192): A4 (64..96), F4 (96..128), C5 (128..160), E4 (160..176), G4 (176..192)
+    // Notice the last 2 notes of the intro (E4, G4) match the last 2 notes of the $D0 loop!
+    const song: Song = {
+      ...base,
+      loop: { startFrame: 64, endFrame: 192 },
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 'i0', startFrame: 0, durationFrames: 16, pitch: 60 },
+            { id: 'i1', startFrame: 16, durationFrames: 16, pitch: 62 },
+            { id: 'i2', startFrame: 32, durationFrames: 16, pitch: 64 },
+            { id: 'i3', startFrame: 48, durationFrames: 16, pitch: 67 },
+            { id: 'l0', startFrame: 64, durationFrames: 32, pitch: 69 },
+            { id: 'l1', startFrame: 96, durationFrames: 32, pitch: 65 },
+            { id: 'l2', startFrame: 128, durationFrames: 32, pitch: 72 },
+            { id: 'l3', startFrame: 160, durationFrames: 16, pitch: 64 },
+            { id: 'l4', startFrame: 176, durationFrames: 16, pitch: 67 },
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: { notes: [] },
+      },
+    };
+
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 500);
+    expect(optimized.optimization!.introSuffixFolded.sq1).toBe(true);
+    expect(optimized.tracks.sq1.length).toBeLessThan(unoptimized.tracks.sq1.length);
+  });
+
+  it('uses a 4-byte infinite rest loop on shorter channels in non-looping $FF songs with exact parity', () => {
+    const base = createEmptySong('Short Side Tracks');
+    const sq1Notes = [];
+    // Sq1 plays 16 distinct 64f bars = 1024f total ($FF keeper)
+    for (let b = 0; b < 16; b++) {
+      sq1Notes.push({ id: `s_${b}`, startFrame: b * 64, durationFrames: 64, pitch: 60 + (b % 12) });
+    }
+
+    const song: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        sq1: { ...base.tracks.sq1, notes: sq1Notes },
+        sq2: {
+          ...base.tracks.sq2,
+          // Stops after frame 64 -> 960 frames of trailing silence!
+          notes: [{ id: 'q0', startFrame: 0, durationFrames: 64, pitch: 55 }],
+        },
+        tri: {
+          // Stops after frame 32 -> 992 frames of trailing silence!
+          notes: [{ id: 't0', startFrame: 0, durationFrames: 32, pitch: 36 }],
+        },
+      },
+    };
+
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 1040);
+    expect(optimized.optimization!.trailingSilenceLooped.sq1).toBe(false);
+    expect(optimized.optimization!.trailingSilenceLooped.sq2).toBe(true);
+    expect(optimized.optimization!.trailingSilenceLooped.tri).toBe(true);
+    expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length);
+    expect(optimized.tracks.sq2.length).toBeLessThan(unoptimized.tracks.sq2.length);
+
+    // Also verify decompileTracks cleanly round-trips back to a non-looping 1024f song
+    const reimported = decompileTracks(
+      optimized.loaded.memory,
+      optimized.loaded.pointers,
+      optimized.loaded.active,
+    );
+    expect(reimported.loop).toBeNull();
+    expect(reimported.tracks.sq1.notes).toHaveLength(16);
+    expect(reimported.tracks.tri.notes).toHaveLength(1);
   });
 });

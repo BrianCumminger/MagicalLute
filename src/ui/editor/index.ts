@@ -709,6 +709,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
             details.push(`${count} loop${count === 1 ? '' : 's'}`);
           }
           if (opt.infiniteLoopFolded[ch]) details.push('folded $D0');
+          if (opt.introSuffixFolded[ch]) details.push('folded intro');
+          if (opt.trailingSilenceLooped[ch]) details.push('4B rest loop');
           lenEl.textContent =
             details.length > 0 ? `(${bytesLen} B, ${details.join(', ')})` : `(${bytesLen} B)`;
         } else {

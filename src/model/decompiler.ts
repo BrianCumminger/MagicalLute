@@ -2,8 +2,10 @@ import { LUT_NOTE_LENGTHS } from '../engine/index.ts';
 import { CHANNELS, type ChannelId, type MemoryReader, type TrackPointers } from '../types/index.ts';
 import {
   SONG_SCHEMA_VERSION,
+  createLoopId,
   createNoteId,
   ff1ToPitch,
+  type FiniteLoop,
   type Song,
   type SongLoop,
   type SongNote,
@@ -22,10 +24,22 @@ export interface DecompileOptions {
   readonly maxFrames?: number;
 }
 
+interface TracedFiniteLoop {
+  /** Unrolled frame where pass 1 of the $D1-$D7 loop began. */
+  readonly startFrame: number;
+  /** Unrolled frame where pass 1 ended (start of pass 2). */
+  readonly endFrame: number;
+  /** Unrolled frame where the final pass exited the loop. */
+  readonly totalEndFrame: number;
+  /** FF1 repeat count 1..7 ($D1-$D7 -> plays repeatCount + 1 times total). */
+  readonly repeatCount: number;
+}
+
 interface ChannelTrace {
   readonly notes: SongNote[];
   readonly tempoEvents: TempoEvent[];
   readonly envEvents: SquareEnvelopeEvent[];
+  readonly finiteLoops: TracedFiniteLoop[];
   readonly stopFrame: number | null;
   readonly loop: SongLoop | null;
 }
@@ -33,7 +47,9 @@ interface ChannelTrace {
 /**
  * Decompiles raw FF1 bytecode from memory into a linear, editable `Song` model.
  *
- * - Finite loops ($D1-$D7) are unrolled into linear notes & events.
+ * - Finite loops ($D1-$D7) that occur identically on all active channels at the same
+ *   frames and repeat count are preserved as song-wide `FiniteLoop`s; channel-specific
+ *   finite loops are unrolled into linear notes & events.
  * - Infinite loops ($D0) are detected and unified into a song-wide `SongLoop`
  *   (unrolling shorter channel loops to the LCM period when needed).
  * - End-of-song markers ($FF) terminate all channels cleanly with `loop: null`.
@@ -113,11 +129,43 @@ export function decompileTracks(
   }
 
   // Pick global tempo timeline from the first active channel with tempo events.
-  const primaryChannel = CHANNELS.find((ch) => activeMask[ch]) ?? 'sq1';
+  const activeChannels = CHANNELS.filter((ch) => activeMask[ch]);
+  const primaryChannel = activeChannels[0] ?? 'sq1';
   const rawTempos = finalTraces[primaryChannel].tempoEvents.filter(
     (e) => e.frame < targetEndFrame,
   );
-  const tempoEvents = normalizeTempoEvents(rawTempos);
+  const fullTempoEvents = normalizeTempoEvents(rawTempos);
+
+  // Detect song-wide $D1-$D7 finite loops occurring identically across ALL active channels.
+  const sharedLoops = findSharedFiniteLoops(
+    activeChannels,
+    finalTraces,
+    fullTempoEvents,
+    songLoop,
+    targetEndFrame,
+  );
+
+  const collapsedTargetEnd = collapseFrame(targetEndFrame, sharedLoops);
+  const collapsedSongLoop: SongLoop | null = songLoop
+    ? {
+        startFrame: collapseFrame(songLoop.startFrame, sharedLoops),
+        endFrame: collapseFrame(songLoop.endFrame, sharedLoops),
+      }
+    : null;
+
+  const finiteLoops: FiniteLoop[] = sharedLoops.map((fl) => {
+    const startFrame = collapseFrame(fl.startFrame, sharedLoops);
+    return {
+      id: createLoopId(),
+      startFrame,
+      endFrame: startFrame + (fl.endFrame - fl.startFrame),
+      repeatCount: fl.repeatCount,
+    };
+  });
+
+  const tempoEvents = normalizeTempoEvents(
+    collapseTempoEvents(fullTempoEvents, sharedLoops, collapsedTargetEnd),
+  );
 
   return {
     version: SONG_SCHEMA_VERSION,
@@ -131,19 +179,25 @@ export function decompileTracks(
       tri: 'enabled',
     },
     tempoEvents,
-    finiteLoops: [],
-    loop: songLoop,
+    finiteLoops,
+    loop: collapsedSongLoop,
     tracks: {
       sq1: {
-        notes: clipNotes(finalTraces.sq1.notes, targetEndFrame),
-        envelopeEvents: normalizeEnvEvents(finalTraces.sq1.envEvents, targetEndFrame),
+        notes: collapseNotes(clipNotes(finalTraces.sq1.notes, targetEndFrame), sharedLoops),
+        envelopeEvents: normalizeEnvEvents(
+          collapseEnvEvents(finalTraces.sq1.envEvents, sharedLoops, targetEndFrame),
+          collapsedTargetEnd,
+        ),
       },
       sq2: {
-        notes: clipNotes(finalTraces.sq2.notes, targetEndFrame),
-        envelopeEvents: normalizeEnvEvents(finalTraces.sq2.envEvents, targetEndFrame),
+        notes: collapseNotes(clipNotes(finalTraces.sq2.notes, targetEndFrame), sharedLoops),
+        envelopeEvents: normalizeEnvEvents(
+          collapseEnvEvents(finalTraces.sq2.envEvents, sharedLoops, targetEndFrame),
+          collapsedTargetEnd,
+        ),
       },
       tri: {
-        notes: clipNotes(finalTraces.tri.notes, targetEndFrame),
+        notes: collapseNotes(clipNotes(finalTraces.tri.notes, targetEndFrame), sharedLoops),
       },
     },
   };
@@ -167,7 +221,15 @@ function traceChannel(
   const notes: SongNote[] = [];
   const tempoEvents: TempoEvent[] = [];
   const envEvents: SquareEnvelopeEvent[] = [];
+  const finiteLoops: TracedFiniteLoop[] = [];
   const firstVisitFrame = new Map<number, number>();
+  const lastTopLevelVisitFrame = new Map<number, number>();
+
+  let activeFiniteLoop: {
+    readonly startFrame: number;
+    readonly endFrame: number;
+    readonly repeatCount: number;
+  } | null = null;
 
   let stopFrame: number | null = null;
   let loop: SongLoop | null = null;
@@ -178,6 +240,9 @@ function traceChannel(
     for (let ops = 0; ops < MAX_CONTROL_OPS_PER_STEP; ops++) {
       if (!firstVisitFrame.has(scorePtr)) {
         firstVisitFrame.set(scorePtr, frame);
+      }
+      if (loopCtr === 0) {
+        lastTopLevelVisitFrame.set(scorePtr, frame);
       }
 
       const code = memory.readByte(scorePtr);
@@ -222,13 +287,19 @@ function traceChannel(
           const seenAt = firstVisitFrame.get(targetAddr);
           if (stopOnInfiniteLoop && seenAt !== undefined && seenAt < frame) {
             loop = { startFrame: seenAt, endFrame: frame };
-            return { notes, tempoEvents, envEvents, stopFrame, loop };
+            return { notes, tempoEvents, envEvents, finiteLoops, stopFrame, loop };
           }
           scorePtr = targetAddr;
           continue;
         }
 
         if (loopCtr === 0) {
+          const bodyStart = lastTopLevelVisitFrame.get(targetAddr);
+          if (repeatCount >= 1 && repeatCount <= 7 && bodyStart !== undefined && bodyStart < frame) {
+            activeFiniteLoop = { startFrame: bodyStart, endFrame: frame, repeatCount };
+          } else {
+            activeFiniteLoop = null;
+          }
           loopCtr = repeatCount;
           scorePtr = targetAddr;
         } else {
@@ -236,6 +307,20 @@ function traceChannel(
           if (loopCtr !== 0) {
             scorePtr = targetAddr;
           } else {
+            if (activeFiniteLoop !== null) {
+              const bodyLen = activeFiniteLoop.endFrame - activeFiniteLoop.startFrame;
+              const expectedTotalEnd =
+                activeFiniteLoop.startFrame + bodyLen * (activeFiniteLoop.repeatCount + 1);
+              if (frame === expectedTotalEnd) {
+                finiteLoops.push({
+                  startFrame: activeFiniteLoop.startFrame,
+                  endFrame: activeFiniteLoop.endFrame,
+                  totalEndFrame: frame,
+                  repeatCount: activeFiniteLoop.repeatCount,
+                });
+              }
+              activeFiniteLoop = null;
+            }
             scorePtr = (scorePtr + 3) & 0xffff;
           }
         }
@@ -262,7 +347,7 @@ function traceChannel(
       // $FF: End of song
       if (code === 0xff) {
         stopFrame = frame;
-        return { notes, tempoEvents, envEvents, stopFrame, loop };
+        return { notes, tempoEvents, envEvents, finiteLoops, stopFrame, loop };
       }
 
       // $F8: Envelope speed
@@ -294,7 +379,7 @@ function traceChannel(
     }
   }
 
-  return { notes, tempoEvents, envEvents, stopFrame, loop };
+  return { notes, tempoEvents, envEvents, finiteLoops, stopFrame, loop };
 }
 
 function emptyTrace(): ChannelTrace {
@@ -302,9 +387,257 @@ function emptyTrace(): ChannelTrace {
     notes: [],
     tempoEvents: [],
     envEvents: [],
+    finiteLoops: [],
     stopFrame: null,
     loop: null,
   };
+}
+
+/**
+ * Finds non-overlapping $D1-$D7 finite loops that occurred identically on ALL active channels
+ * (same startFrame, endFrame, totalEndFrame, repeatCount), do not cross the song-wide $D0
+ * boundary, and whose repeated passes have identical notes/tempos/envelopes to pass 1.
+ */
+function findSharedFiniteLoops(
+  activeChannels: readonly ChannelId[],
+  traces: Readonly<Record<ChannelId, ChannelTrace>>,
+  tempoEvents: readonly TempoEvent[],
+  songLoop: SongLoop | null,
+  targetEndFrame: number,
+): TracedFiniteLoop[] {
+  if (activeChannels.length === 0) return [];
+
+  const firstCh = activeChannels[0];
+  const candidates = traces[firstCh].finiteLoops
+    .filter((fl) => {
+      if (fl.startFrame < 0 || fl.totalEndFrame > targetEndFrame) return false;
+      if (songLoop !== null) {
+        const beforeD0 = fl.totalEndFrame <= songLoop.startFrame;
+        const insideD0 = fl.startFrame >= songLoop.startFrame && fl.totalEndFrame <= songLoop.endFrame;
+        if (!beforeD0 && !insideD0) return false;
+      }
+      // Must occur identically on every other active channel
+      for (let i = 1; i < activeChannels.length; i++) {
+        const otherLoops = traces[activeChannels[i]].finiteLoops;
+        const matched = otherLoops.some(
+          (o) =>
+            o.startFrame === fl.startFrame &&
+            o.endFrame === fl.endFrame &&
+            o.totalEndFrame === fl.totalEndFrame &&
+            o.repeatCount === fl.repeatCount,
+        );
+        if (!matched) return false;
+      }
+      // Verify every repeated pass is losslessly identical to pass 1 on every active channel
+      return areLoopPassesLossless(fl, activeChannels, traces, tempoEvents);
+    })
+    .sort((a, b) => a.startFrame - b.startFrame);
+
+  // Keep non-overlapping loops in ascending order
+  const selected: TracedFiniteLoop[] = [];
+  for (const fl of candidates) {
+    const prev = selected[selected.length - 1];
+    if (prev && fl.startFrame < prev.totalEndFrame) continue;
+    selected.push(fl);
+  }
+  return selected;
+}
+
+function areLoopPassesLossless(
+  fl: TracedFiniteLoop,
+  activeChannels: readonly ChannelId[],
+  traces: Readonly<Record<ChannelId, ChannelTrace>>,
+  tempoEvents: readonly TempoEvent[],
+): boolean {
+  const bodyLen = fl.endFrame - fl.startFrame;
+  if (bodyLen <= 0) return false;
+
+  // Verify tempo state & changes match across all passes
+  const pass0TempoStart = activeTempoAt(tempoEvents, fl.startFrame);
+  const pass0TempoChanges = tempoEvents
+    .filter((e) => e.frame > fl.startFrame && e.frame < fl.endFrame)
+    .map((e) => ({ rel: e.frame - fl.startFrame, tempoIndex: e.tempoIndex }));
+
+  for (let r = 1; r <= fl.repeatCount; r++) {
+    const pStart = fl.startFrame + r * bodyLen;
+    const pEnd = pStart + bodyLen;
+    if (activeTempoAt(tempoEvents, pStart) !== pass0TempoStart) return false;
+    const changes = tempoEvents
+      .filter((e) => e.frame > pStart && e.frame < pEnd)
+      .map((e) => ({ rel: e.frame - pStart, tempoIndex: e.tempoIndex }));
+    if (changes.length !== pass0TempoChanges.length) return false;
+    for (let i = 0; i < changes.length; i++) {
+      if (
+        changes[i].rel !== pass0TempoChanges[i].rel ||
+        changes[i].tempoIndex !== pass0TempoChanges[i].tempoIndex
+      ) {
+        return false;
+      }
+    }
+  }
+
+  for (const ch of activeChannels) {
+    const tr = traces[ch];
+
+    // No note may cross into or out of any pass boundary
+    for (const n of tr.notes) {
+      const nEnd = n.startFrame + n.durationFrames;
+      if (n.startFrame < fl.startFrame && nEnd > fl.startFrame) return false;
+      if (n.startFrame < fl.totalEndFrame && nEnd > fl.totalEndFrame) return false;
+    }
+
+    const pass0Notes = tr.notes.filter(
+      (n) => n.startFrame >= fl.startFrame && n.startFrame < fl.endFrame,
+    );
+    for (const n of pass0Notes) {
+      if (n.startFrame + n.durationFrames > fl.endFrame) return false;
+    }
+
+    for (let r = 1; r <= fl.repeatCount; r++) {
+      const pStart = fl.startFrame + r * bodyLen;
+      const pEnd = pStart + bodyLen;
+      const passNotes = tr.notes.filter((n) => n.startFrame >= pStart && n.startFrame < pEnd);
+      if (passNotes.length !== pass0Notes.length) return false;
+      for (let i = 0; i < passNotes.length; i++) {
+        const a = pass0Notes[i];
+        const b = passNotes[i];
+        if (
+          b.startFrame - pStart !== a.startFrame - fl.startFrame ||
+          b.durationFrames !== a.durationFrames ||
+          b.pitch !== a.pitch
+        ) {
+          return false;
+        }
+      }
+    }
+
+    // For Square channels, verify envelope pattern & speed match across every pass
+    if (ch !== 'tri') {
+      const env = tr.envEvents;
+      const p0EnvStart = activeEnvAt(env, fl.startFrame);
+      const p0EnvChanges = env
+        .filter((e) => e.frame > fl.startFrame && e.frame < fl.endFrame)
+        .map((e) => ({ rel: e.frame - fl.startFrame, kind: e.kind, value: e.value }));
+
+      for (let r = 1; r <= fl.repeatCount; r++) {
+        const pStart = fl.startFrame + r * bodyLen;
+        const pEnd = pStart + bodyLen;
+        const pEnvStart = activeEnvAt(env, pStart);
+        if (pEnvStart.pattern !== p0EnvStart.pattern || pEnvStart.speed !== p0EnvStart.speed) {
+          return false;
+        }
+        const changes = env
+          .filter((e) => e.frame > pStart && e.frame < pEnd)
+          .map((e) => ({ rel: e.frame - pStart, kind: e.kind, value: e.value }));
+        if (changes.length !== p0EnvChanges.length) return false;
+        for (let i = 0; i < changes.length; i++) {
+          if (
+            changes[i].rel !== p0EnvChanges[i].rel ||
+            changes[i].kind !== p0EnvChanges[i].kind ||
+            changes[i].value !== p0EnvChanges[i].value
+          ) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+
+  return true;
+}
+
+function activeTempoAt(events: readonly TempoEvent[], frame: number): number {
+  let tempo = events[0]?.tempoIndex ?? 0;
+  for (const ev of events) {
+    if (ev.frame > frame) break;
+    tempo = ev.tempoIndex;
+  }
+  return tempo;
+}
+
+function activeEnvAt(
+  events: readonly SquareEnvelopeEvent[],
+  frame: number,
+): { readonly pattern: number; readonly speed: number } {
+  let pattern = 0;
+  let speed = 8;
+  for (const ev of events) {
+    if (ev.frame > frame) break;
+    if (ev.kind === 'pattern') pattern = ev.value;
+    else speed = ev.value;
+  }
+  return { pattern, speed };
+}
+
+function isInsideDroppedLoopPass(frame: number, sharedLoops: readonly TracedFiniteLoop[]): boolean {
+  for (const fl of sharedLoops) {
+    if (frame >= fl.endFrame && frame < fl.totalEndFrame) return true;
+  }
+  return false;
+}
+
+function collapseFrame(unrolledFrame: number, sharedLoops: readonly TracedFiniteLoop[]): number {
+  let shift = 0;
+  for (const fl of sharedLoops) {
+    if (unrolledFrame >= fl.totalEndFrame) {
+      shift += fl.totalEndFrame - fl.endFrame;
+    } else if (unrolledFrame > fl.endFrame) {
+      shift += unrolledFrame - fl.endFrame;
+    }
+  }
+  return unrolledFrame - shift;
+}
+
+function collapseNotes(
+  notes: readonly SongNote[],
+  sharedLoops: readonly TracedFiniteLoop[],
+): SongNote[] {
+  if (sharedLoops.length === 0) return notes.slice();
+  const out: SongNote[] = [];
+  for (const n of notes) {
+    if (isInsideDroppedLoopPass(n.startFrame, sharedLoops)) continue;
+    out.push({
+      ...n,
+      startFrame: collapseFrame(n.startFrame, sharedLoops),
+    });
+  }
+  return out;
+}
+
+function collapseTempoEvents(
+  events: readonly TempoEvent[],
+  sharedLoops: readonly TracedFiniteLoop[],
+  collapsedMaxFrame: number,
+): TempoEvent[] {
+  if (sharedLoops.length === 0) return events.slice();
+  const out: TempoEvent[] = [];
+  for (const ev of events) {
+    if (isInsideDroppedLoopPass(ev.frame, sharedLoops)) continue;
+    const f = collapseFrame(ev.frame, sharedLoops);
+    if (f < collapsedMaxFrame) {
+      out.push({ frame: f, tempoIndex: ev.tempoIndex });
+    }
+  }
+  return out;
+}
+
+function collapseEnvEvents(
+  events: readonly SquareEnvelopeEvent[],
+  sharedLoops: readonly TracedFiniteLoop[],
+  unrolledMaxFrame: number,
+): SquareEnvelopeEvent[] {
+  if (sharedLoops.length === 0) return events.slice();
+  const out: SquareEnvelopeEvent[] = [];
+  for (const ev of events) {
+    if (ev.frame >= unrolledMaxFrame) continue;
+    if (isInsideDroppedLoopPass(ev.frame, sharedLoops)) continue;
+    out.push({
+      frame: collapseFrame(ev.frame, sharedLoops),
+      kind: ev.kind,
+      value: ev.value,
+    });
+  }
+  return out;
 }
 
 function upsertTempoEvent(events: TempoEvent[], frame: number, tempoIndex: number): void {

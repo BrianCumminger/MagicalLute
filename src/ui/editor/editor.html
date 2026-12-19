@@ -543,8 +543,8 @@
     <form method="dialog" class="dialog-form" data-import-hex-form>
       <h3>Import FF1 Hex into Editor</h3>
       <p class="panel-desc">
-        Paste hex bytes and the source base address for each channel. Finite loops
-        (<code>$D1-$D7</code>) will be unrolled into editable notes.
+        Paste hex bytes and the source base address for each channel. Song-wide
+        <code>$D1–$D7</code> loops shared by all channels are preserved; channel-specific loops are unrolled.
       </p>
       <div class="dialog-tracks">
         <div class="dialog-track">
@@ -555,7 +555,7 @@
               <input type="text" value="8000" maxlength="6" class="ui-field field-hex" data-imp-base="sq1" />
             </label>
           </div>
-          <textarea rows="4" class="ui-field field-textarea" spellcheck="false" data-imp-hex="sq1"></textarea>
+          <textarea rows="6" class="ui-field field-textarea" spellcheck="false" data-imp-hex="sq1"></textarea>
         </div>
         <div class="dialog-track">
           <div class="dialog-track-head">
@@ -565,7 +565,7 @@
               <input type="text" value="9000" maxlength="6" class="ui-field field-hex" data-imp-base="sq2" />
             </label>
           </div>
-          <textarea rows="4" class="ui-field field-textarea" spellcheck="false" data-imp-hex="sq2"></textarea>
+          <textarea rows="6" class="ui-field field-textarea" spellcheck="false" data-imp-hex="sq2"></textarea>
         </div>
         <div class="dialog-track">
           <div class="dialog-track-head">
@@ -575,7 +575,7 @@
               <input type="text" value="A000" maxlength="6" class="ui-field field-hex" data-imp-base="tri" />
             </label>
           </div>
-          <textarea rows="4" class="ui-field field-textarea" spellcheck="false" data-imp-hex="tri"></textarea>
+          <textarea rows="6" class="ui-field field-textarea" spellcheck="false" data-imp-hex="tri"></textarea>
         </div>
       </div>
       <div class="ui-surface ui-surface-inset status-box" data-imp-status hidden></div>

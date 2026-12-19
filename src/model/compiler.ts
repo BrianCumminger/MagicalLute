@@ -60,6 +60,8 @@ export interface OptimizationStats {
   readonly optimizedBytes: Readonly<Record<ChannelId, number>>;
   readonly autoLoopsInserted: Readonly<Record<ChannelId, number>>;
   readonly infiniteLoopFolded: Readonly<Record<ChannelId, boolean>>;
+  readonly introSuffixFolded: Readonly<Record<ChannelId, boolean>>;
+  readonly trailingSilenceLooped: Readonly<Record<ChannelId, boolean>>;
   readonly totalSavedBytes: number;
 }
 
@@ -121,12 +123,19 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
 
   if (options.optimize) {
     const optWarnings: CompileWarning[] = [];
+
+    // In non-looping ($FF) songs, one active channel must emit $FF at totalFrames;
+    // pick the channel whose notes reach furthest (least/no trailing silence) so shorter
+    // channels can replace long trailing rests with a 4-byte `$C0 $D0 <self>` loop.
+    const stopKeeper = song.loop === null ? pickStopKeeperChannel(song, totalFrames) : null;
+
     const sq1Opt = compileChannelOptimized(
       song,
       'sq1',
       totalFrames,
       targetBases.sq1,
       activeFiniteLoops,
+      song.loop === null && stopKeeper !== null && stopKeeper !== 'sq1',
       optWarnings,
     );
     const sq2Opt = compileChannelOptimized(
@@ -135,6 +144,7 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
       totalFrames,
       targetBases.sq2,
       activeFiniteLoops,
+      song.loop === null && stopKeeper !== null && stopKeeper !== 'sq2',
       optWarnings,
     );
     const triOpt = compileChannelOptimized(
@@ -143,6 +153,7 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
       totalFrames,
       targetBases.tri,
       activeFiniteLoops,
+      song.loop === null && stopKeeper !== null && stopKeeper !== 'tri',
       optWarnings,
     );
 
@@ -174,6 +185,16 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
         sq1: sq1Opt.infiniteLoopFolded,
         sq2: sq2Opt.infiniteLoopFolded,
         tri: triOpt.infiniteLoopFolded,
+      },
+      introSuffixFolded: {
+        sq1: sq1Opt.introSuffixFolded,
+        sq2: sq2Opt.introSuffixFolded,
+        tri: triOpt.introSuffixFolded,
+      },
+      trailingSilenceLooped: {
+        sq1: sq1Opt.trailingSilenceLooped,
+        sq2: sq2Opt.trailingSilenceLooped,
+        tri: triOpt.trailingSilenceLooped,
       },
       totalSavedBytes: Math.max(0, unoptTotal - optTotal),
     };
@@ -422,11 +443,14 @@ function compileChannelOptimized(
   totalFrames: number,
   targetBase: number,
   finiteLoops: readonly FiniteLoop[],
+  allowTrailingSilenceLoop: boolean,
   warnings: CompileWarning[],
 ): {
   readonly bytes: Uint8Array;
   readonly autoLoopsInserted: number;
   readonly infiniteLoopFolded: boolean;
+  readonly introSuffixFolded: boolean;
+  readonly trailingSilenceLooped: boolean;
 } {
   const rawNotes = song.tracks[channel].notes
     .filter((n) => n.startFrame < totalFrames && n.durationFrames > 0)
@@ -434,7 +458,13 @@ function compileChannelOptimized(
     .sort((a, b) => a.startFrame - b.startFrame);
 
   if (rawNotes.length === 0 || totalFrames === 0) {
-    return { bytes: new Uint8Array(0), autoLoopsInserted: 0, infiniteLoopFolded: false };
+    return {
+      bytes: new Uint8Array(0),
+      autoLoopsInserted: 0,
+      infiniteLoopFolded: false,
+      introSuffixFolded: false,
+      trailingSilenceLooped: false,
+    };
   }
 
   // Prune redundant tempo & envelope events BEFORE creating timeline boundaries so
@@ -454,6 +484,38 @@ function compileChannelOptimized(
   }
   const segFrames = Array.from(segFrameSet).sort((a, b) => a - b);
 
+  // Coalesce contiguous identical-pitch Triangle notes, or absorb trailing rests into
+  // Square notes (since Squares sustain across $C0-$CF rests) when it strictly saves bytes.
+  const coalescedNoteIds = new Set<string>();
+  let effectiveNotes: SongNote[] = rawNotes;
+  if (channel === 'tri') {
+    const mergeStopFrames = new Set<number>(segFrames);
+    for (const ev of tempoEvents) {
+      if (ev.frame > 0 && ev.frame < totalFrames) mergeStopFrames.add(ev.frame);
+    }
+    effectiveNotes = coalesceContiguousTriangleNotes(
+      rawNotes,
+      totalFrames,
+      mergeStopFrames,
+      coalescedNoteIds,
+    );
+  } else {
+    const stopFrames = new Set<number>(segFrames);
+    for (const ev of tempoEvents) {
+      if (ev.frame > 0 && ev.frame < totalFrames) stopFrames.add(ev.frame);
+    }
+    for (const ev of envEvents) {
+      if (ev.frame > 0 && ev.frame < totalFrames) stopFrames.add(ev.frame);
+    }
+    effectiveNotes = absorbTrailingSquareRests(
+      rawNotes,
+      totalFrames,
+      tempoEvents,
+      stopFrames,
+      allowTrailingSilenceLoop,
+    );
+  }
+
   const finiteLoopBySpan = new Map<number, FiniteLoop>();
   for (const fl of finiteLoops) {
     finiteLoopBySpan.set(fl.startFrame, fl);
@@ -467,7 +529,7 @@ function compileChannelOptimized(
   for (const ev of envEvents) {
     if (ev.frame > 0 && ev.frame < totalFrames) detailBoundarySet.add(ev.frame);
   }
-  for (const note of rawNotes) {
+  for (const note of effectiveNotes) {
     detailBoundarySet.add(note.startFrame);
     detailBoundarySet.add(Math.min(note.startFrame + note.durationFrames, totalFrames));
   }
@@ -508,7 +570,7 @@ function compileChannelOptimized(
         );
       }
 
-      const activeNote = findCoveringNote(rawNotes, f0);
+      const activeNote = findCoveringNote(effectiveNotes, f0);
       if (!activeNote) {
         for (const lenIdx of lengths) {
           atoms.push({
@@ -538,11 +600,13 @@ function compileChannelOptimized(
 
           for (let k = 1; k < lengths.length; k++) {
             if (channel === 'tri') {
-              warnings.push({
-                channel,
-                frame: f0,
-                message: 'Triangle note exceeded a single tempo length and was split into re-triggered notes.',
-              });
+              if (!coalescedNoteIds.has(activeNote.id)) {
+                warnings.push({
+                  channel,
+                  frame: f0,
+                  message: 'Triangle note exceeded a single tempo length and was split into re-triggered notes.',
+                });
+              }
               atoms.push({
                 kind: 'note',
                 semitone,
@@ -604,7 +668,137 @@ function compileChannelOptimized(
     });
   }
 
-  return emitOptimizedChannelBytes(channel, segments, targetBase, song.loop !== null);
+  return emitOptimizedChannelBytes(
+    channel,
+    segments,
+    targetBase,
+    song.loop !== null,
+    allowTrailingSilenceLoop,
+  );
+}
+
+function pickStopKeeperChannel(song: Song, totalFrames: number): ChannelId | null {
+  let bestChannel: ChannelId | null = null;
+  let bestEnd = -1;
+  for (const ch of CHANNELS) {
+    const notes = song.tracks[ch].notes.filter((n) => n.startFrame < totalFrames && n.durationFrames > 0);
+    if (notes.length === 0) continue;
+    let maxEnd = 0;
+    for (const n of notes) {
+      const end = Math.min(n.startFrame + n.durationFrames, totalFrames);
+      if (end > maxEnd) maxEnd = end;
+    }
+    if (maxEnd > bestEnd) {
+      bestEnd = maxEnd;
+      bestChannel = ch;
+    }
+  }
+  return bestChannel;
+}
+
+/**
+ * On Square channels, `$C0-$CF` rests sustain the previous note without re-triggering or muting.
+ * When a Square note is followed by an empty gap within the same segment/tempo/envelope state
+ * and `decomposeDuration(noteDur + gap)` uses strictly fewer bytes than encoding them separately,
+ * absorbs the gap into the note (saving 1+ byte per absorbed rest).
+ */
+function absorbTrailingSquareRests(
+  notes: readonly SongNote[],
+  totalFrames: number,
+  tempoEvents: readonly { readonly frame: number; readonly tempoIndex: number }[],
+  stopFrames: ReadonlySet<number>,
+  allowTrailingSilenceLoop: boolean,
+): SongNote[] {
+  const sortedStops = Array.from(stopFrames).sort((a, b) => a - b);
+  const out: SongNote[] = [];
+
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    const start = n.startFrame;
+    const dur = Math.min(start + n.durationFrames, totalFrames) - start;
+    if (dur <= 0) continue;
+    const end = start + dur;
+
+    // Do not merge across a boundary that already splits this note
+    const splitsNote = sortedStops.some((f) => f > start && f < end);
+    if (splitsNote || stopFrames.has(end)) {
+      out.push({ ...n, durationFrames: dur });
+      continue;
+    }
+
+    const nextNoteStart = i + 1 < notes.length ? notes[i + 1].startFrame : totalFrames;
+    let nextStop = totalFrames;
+    for (const f of sortedStops) {
+      if (f > end) {
+        nextStop = f;
+        break;
+      }
+    }
+    const gapEnd = Math.min(nextNoteStart, nextStop);
+    const gap = gapEnd - end;
+
+    // If this is the final note on a shorter channel that may use a 4-byte trailing silence loop,
+    // leave long final silence gaps (>= 4 rest bytes) intact so `$C0 $D0 <self>` can fold them.
+    const isFinalTrailingGap = i === notes.length - 1 && gapEnd === totalFrames;
+    if (gap <= 0) {
+      out.push({ ...n, durationFrames: dur });
+      continue;
+    }
+
+    const tempo = getTempoAtFrame(tempoEvents, start);
+    const noteLens = decomposeDuration(dur, tempo);
+    const gapLens = decomposeDuration(gap, tempo);
+    const combinedLens = decomposeDuration(dur + gap, tempo);
+
+    if (
+      noteLens &&
+      gapLens &&
+      combinedLens &&
+      !(allowTrailingSilenceLoop && isFinalTrailingGap && gapLens.length >= 4) &&
+      combinedLens.length < noteLens.length + gapLens.length
+    ) {
+      out.push({ ...n, durationFrames: dur + gap });
+    } else {
+      out.push({ ...n, durationFrames: dur });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Merges directly adjacent Triangle notes of identical pitch when no segment or tempo
+ * boundary lies between them, letting `decomposeDuration` encode the combined span in
+ * the fewest possible note bytes.
+ */
+function coalesceContiguousTriangleNotes(
+  notes: readonly SongNote[],
+  totalFrames: number,
+  stopFrames: ReadonlySet<number>,
+  coalescedIds: Set<string>,
+): SongNote[] {
+  const merged: SongNote[] = [];
+  for (const raw of notes) {
+    const clippedDur = Math.min(raw.startFrame + raw.durationFrames, totalFrames) - raw.startFrame;
+    if (clippedDur <= 0) continue;
+
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.pitch === raw.pitch &&
+      prev.startFrame + prev.durationFrames === raw.startFrame &&
+      !stopFrames.has(raw.startFrame)
+    ) {
+      merged[merged.length - 1] = {
+        ...prev,
+        durationFrames: prev.durationFrames + clippedDur,
+      };
+      coalescedIds.add(prev.id);
+    } else {
+      merged.push({ ...raw, durationFrames: clippedDur });
+    }
+  }
+  return merged;
 }
 
 function findCoveringNote(notes: readonly SongNote[], frame: number): SongNote | null {
