@@ -1627,6 +1627,21 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   });
 
+  keyboardCanvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      scrollY += e.deltaY;
+      clampScroll();
+      const rect = keyboardCanvas.getBoundingClientRect();
+      const pitch = rowYToPitch(e.clientY - rect.top + scrollY);
+      hoveredKeyPitch = pitch;
+      cursorReadout.textContent = `${formatPitchName(pitch)} (${activeChannel.toUpperCase()})`;
+      redrawAll();
+    },
+    { passive: false },
+  );
+
   function stopMarqueeAutoScroll(): void {
     if (autoScrollRafId !== null) {
       window.cancelAnimationFrame(autoScrollRafId);
