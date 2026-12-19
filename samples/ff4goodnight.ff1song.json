@@ -1,7 +1,11 @@
 {
   "version": 1,
   "title": "FF4GoodNight",
+<<<<<<< HEAD
   "barFrames": 96,
+=======
+  "barFrames": 64,
+>>>>>>> 47ade78aa299e782782e2fa35331d1b52c99831a
   "barOffsetFrames": 0,
   "beatDivisions": 4,
   "channelModes": {
