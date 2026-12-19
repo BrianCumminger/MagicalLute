@@ -7,7 +7,7 @@ import {
 } from '../memory/index.ts';
 import { CHANNELS, type ChannelId, type TrackPointers } from '../types/index.ts';
 import { decomposeDuration } from './durations.ts';
-import { validateFiniteLoops } from './loop-timing.ts';
+import { expandedSpanLength, validateFiniteLoops } from './loop-timing.ts';
 import {
   emitOptimizedChannelBytes,
   pruneRedundantEnvelopeEvents,
@@ -62,6 +62,7 @@ export interface OptimizationStats {
   readonly infiniteLoopFolded: Readonly<Record<ChannelId, boolean>>;
   readonly introSuffixFolded: Readonly<Record<ChannelId, boolean>>;
   readonly trailingSilenceLooped: Readonly<Record<ChannelId, boolean>>;
+  readonly finiteLoopsUnrolled: Readonly<Record<ChannelId, boolean>>;
   readonly totalSavedBytes: number;
 }
 
@@ -129,33 +130,51 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
     // channels can replace long trailing rests with a 4-byte `$C0 $D0 <self>` loop.
     const stopKeeper = song.loop === null ? pickStopKeeperChannel(song, totalFrames) : null;
 
-    const sq1Opt = compileChannelOptimized(
-      song,
-      'sq1',
-      totalFrames,
-      targetBases.sq1,
-      activeFiniteLoops,
-      song.loop === null && stopKeeper !== null && stopKeeper !== 'sq1',
-      optWarnings,
-    );
-    const sq2Opt = compileChannelOptimized(
-      song,
-      'sq2',
-      totalFrames,
-      targetBases.sq2,
-      activeFiniteLoops,
-      song.loop === null && stopKeeper !== null && stopKeeper !== 'sq2',
-      optWarnings,
-    );
-    const triOpt = compileChannelOptimized(
-      song,
-      'tri',
-      totalFrames,
-      targetBases.tri,
-      activeFiniteLoops,
-      song.loop === null && stopKeeper !== null && stopKeeper !== 'tri',
-      optWarnings,
-    );
+    // When author-placed song-wide finite loops exist, also prepare an unrolled version of
+    // the song so each channel can independently compare keeping the author's finite loops vs.
+    // unrolling them for full DP/coalescing/$D0 optimization — picking whichever is strictly smaller.
+    const unrolled =
+      activeFiniteLoops.length > 0
+        ? unrollSongFiniteLoops(song, activeFiniteLoops, totalFrames)
+        : null;
+
+    const optimizeOneChannel = (ch: ChannelId) => {
+      const allowTrailing = song.loop === null && stopKeeper !== null && stopKeeper !== ch;
+      const keepWarnings: CompileWarning[] = [];
+      const keep = compileChannelOptimized(
+        song,
+        ch,
+        totalFrames,
+        targetBases[ch],
+        activeFiniteLoops,
+        allowTrailing,
+        keepWarnings,
+      );
+
+      if (unrolled !== null && keep.bytes.length > 0) {
+        const unrollWarnings: CompileWarning[] = [];
+        const alt = compileChannelOptimized(
+          unrolled.song,
+          ch,
+          unrolled.totalFrames,
+          targetBases[ch],
+          [],
+          allowTrailing,
+          unrollWarnings,
+        );
+        if (alt.bytes.length < keep.bytes.length) {
+          optWarnings.push(...unrollWarnings);
+          return { ...alt, finiteLoopsUnrolled: true };
+        }
+      }
+
+      optWarnings.push(...keepWarnings);
+      return { ...keep, finiteLoopsUnrolled: false };
+    };
+
+    const sq1Opt = optimizeOneChannel('sq1');
+    const sq2Opt = optimizeOneChannel('sq2');
+    const triOpt = optimizeOneChannel('tri');
 
     // Replace warnings with the post-pruning warnings (redundant events won't cause spurious split warnings).
     warnings.length = 0;
@@ -195,6 +214,11 @@ export function compileSong(song: Song, options: CompileSongOptions = {}): Compi
         sq1: sq1Opt.trailingSilenceLooped,
         sq2: sq2Opt.trailingSilenceLooped,
         tri: triOpt.trailingSilenceLooped,
+      },
+      finiteLoopsUnrolled: {
+        sq1: sq1Opt.finiteLoopsUnrolled,
+        sq2: sq2Opt.finiteLoopsUnrolled,
+        tri: triOpt.finiteLoopsUnrolled,
       },
       totalSavedBytes: Math.max(0, unoptTotal - optTotal),
     };
@@ -694,6 +718,143 @@ function pickStopKeeperChannel(song: Song, totalFrames: number): ChannelId | nul
     }
   }
   return bestChannel;
+}
+
+/**
+ * Unrolls all validated, non-overlapping `finiteLoops` into an equivalent linear `Song`
+ * (with `finiteLoops: []`) so the per-channel optimizer can evaluate whether unrolling
+ * enables tighter per-track loops, coalescing, or `$D0` folding than keeping the author's loops.
+ */
+function unrollSongFiniteLoops(
+  song: Song,
+  finiteLoops: readonly FiniteLoop[],
+  totalFrames: number,
+): { readonly song: Song; readonly totalFrames: number } {
+  const ranges: { readonly start: number; readonly end: number; readonly plays: number }[] = [];
+  let cursor = 0;
+  for (const fl of finiteLoops) {
+    if (fl.startFrame > cursor) {
+      ranges.push({ start: cursor, end: fl.startFrame, plays: 1 });
+    }
+    ranges.push({ start: fl.startFrame, end: fl.endFrame, plays: fl.repeatCount + 1 });
+    cursor = fl.endFrame;
+  }
+  if (cursor < totalFrames) {
+    ranges.push({ start: cursor, end: totalFrames, plays: 1 });
+  }
+
+  const sortedTempos = [...song.tempoEvents].sort((a, b) => a.frame - b.frame);
+  const sq1EnvSrc = [...song.tracks.sq1.envelopeEvents].sort((a, b) => a.frame - b.frame);
+  const sq2EnvSrc = [...song.tracks.sq2.envelopeEvents].sort((a, b) => a.frame - b.frame);
+
+  const outTempos: { frame: number; tempoIndex: number }[] = [];
+  const outEnv: Record<'sq1' | 'sq2', SquareEnvelopeEvent[]> = { sq1: [], sq2: [] };
+  const outNotes: Record<ChannelId, SongNote[]> = { sq1: [], sq2: [], tri: [] };
+
+  let outFrame = 0;
+  let noteCounter = 0;
+
+  for (const r of ranges) {
+    const span = r.end - r.start;
+    if (span <= 0) continue;
+
+    for (let p = 0; p < r.plays; p++) {
+      // Tempo state at start of pass + any changes inside (r.start, r.end)
+      outTempos.push({ frame: outFrame, tempoIndex: getTempoAtFrame(sortedTempos, r.start) });
+      for (const ev of sortedTempos) {
+        if (ev.frame > r.start && ev.frame < r.end) {
+          outTempos.push({ frame: outFrame + (ev.frame - r.start), tempoIndex: ev.tempoIndex });
+        }
+      }
+
+      // Square envelope state at start of pass + any changes inside (r.start, r.end)
+      for (const sqCh of ['sq1', 'sq2'] as const) {
+        const src = sqCh === 'sq1' ? sq1EnvSrc : sq2EnvSrc;
+        const startEnv = getEnvelopeStateAtFrame(src, r.start);
+        outEnv[sqCh].push(
+          { frame: outFrame, kind: 'pattern', value: startEnv.pattern },
+          { frame: outFrame, kind: 'speed', value: startEnv.speed },
+        );
+        for (const ev of src) {
+          if (ev.frame > r.start && ev.frame < r.end) {
+            outEnv[sqCh].push({
+              frame: outFrame + (ev.frame - r.start),
+              kind: ev.kind,
+              value: ev.value,
+            });
+          }
+        }
+      }
+
+      // Notes inside [r.start, r.end)
+      for (const ch of CHANNELS) {
+        for (const n of song.tracks[ch].notes) {
+          const nEnd = n.startFrame + n.durationFrames;
+          if (nEnd <= r.start || n.startFrame >= r.end) continue;
+
+          if (n.startFrame >= r.start) {
+            const clippedEnd = Math.min(nEnd, r.end);
+            const dur = clippedEnd - n.startFrame;
+            if (dur > 0) {
+              outNotes[ch].push({
+                id: `${n.id}_u${noteCounter++}`,
+                startFrame: outFrame + (n.startFrame - r.start),
+                durationFrames: dur,
+                pitch: n.pitch,
+              });
+            }
+          } else if (ch === 'tri') {
+            // Triangle re-triggers when crossing a loop boundary (matching compileChannel)
+            const clippedEnd = Math.min(nEnd, r.end);
+            const dur = clippedEnd - r.start;
+            if (dur > 0) {
+              outNotes.tri.push({
+                id: `${n.id}_u${noteCounter++}`,
+                startFrame: outFrame,
+                durationFrames: dur,
+                pitch: n.pitch,
+              });
+            }
+          }
+          // For Sq1/Sq2 notes that started before r.start: leaving [r.start, min(nEnd, r.end)) empty
+          // produces sustain rests ($C0-$CF), matching compileChannel's continuation behavior.
+        }
+      }
+
+      outFrame += span;
+    }
+  }
+
+  const unrolledLoop =
+    song.loop !== null
+      ? {
+          startFrame: expandedSpanLength(0, song.loop.startFrame, finiteLoops),
+          endFrame: expandedSpanLength(0, song.loop.endFrame, finiteLoops),
+        }
+      : null;
+
+  return {
+    totalFrames: outFrame,
+    song: {
+      ...song,
+      tempoEvents: pruneRedundantTempoEvents(outTempos),
+      finiteLoops: [],
+      loop: unrolledLoop,
+      tracks: {
+        sq1: {
+          notes: outNotes.sq1,
+          envelopeEvents: pruneRedundantEnvelopeEvents(outEnv.sq1),
+        },
+        sq2: {
+          notes: outNotes.sq2,
+          envelopeEvents: pruneRedundantEnvelopeEvents(outEnv.sq2),
+        },
+        tri: {
+          notes: outNotes.tri,
+        },
+      },
+    },
+  };
 }
 
 /**

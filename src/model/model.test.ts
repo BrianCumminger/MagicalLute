@@ -701,6 +701,64 @@ describe('FF1 bytecode export optimizer', () => {
     expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length);
   });
 
+  it('evaluates unrolling song-wide finite loops per channel and picks whichever is smaller', () => {
+    const base = createEmptySong('Unroll vs Keep Race');
+    // Author placed a 4-bar (256f) song-wide $D1 loop (8 bars = 512f total) inside $D0:
+    // - Sq1 plays 4 distinct bars [0..256) -> keeping the 4-bar $D1 loop is already optimal!
+    // - Tri plays the EXACT SAME 1-bar bass riff across all 4 bars -> unrolling turns all 8 bars
+    //   into a single 1-bar $D0 fold (much smaller than storing 4 copies + $D1)!
+    // - Sq2 plays only 1 note at [256..320) AFTER the loop (completely silent during [0..256) x2) ->
+    //   unrolling replaces the silent $D1 loop with merged rests!
+    const sq1Notes = [];
+    const triNotes = [];
+    for (let b = 0; b < 4; b++) {
+      const f = b * 64;
+      sq1Notes.push(
+        { id: `s_${b}_0`, startFrame: f, durationFrames: 32, pitch: 60 + b * 2 },
+        { id: `s_${b}_1`, startFrame: f + 32, durationFrames: 32, pitch: 62 + b * 2 },
+      );
+      triNotes.push(
+        { id: `t_${b}_0`, startFrame: f, durationFrames: 16, pitch: 36 },
+        { id: `t_${b}_1`, startFrame: f + 16, durationFrames: 16, pitch: 43 },
+        { id: `t_${b}_2`, startFrame: f + 32, durationFrames: 16, pitch: 40 },
+        { id: `t_${b}_3`, startFrame: f + 48, durationFrames: 16, pitch: 48 },
+      );
+    }
+    // Bar 5 after the finite loop [256..320)
+    sq1Notes.push({ id: 's_end', startFrame: 256, durationFrames: 64, pitch: 72 });
+    triNotes.push(
+      { id: 't_end_0', startFrame: 256, durationFrames: 16, pitch: 36 },
+      { id: 't_end_1', startFrame: 272, durationFrames: 16, pitch: 43 },
+      { id: 't_end_2', startFrame: 288, durationFrames: 16, pitch: 40 },
+      { id: 't_end_3', startFrame: 304, durationFrames: 16, pitch: 48 },
+    );
+
+    const song: Song = {
+      ...base,
+      finiteLoops: [{ id: 'fl_4bar', startFrame: 0, endFrame: 256, repeatCount: 1 }],
+      loop: { startFrame: 0, endFrame: 320 },
+      tracks: {
+        sq1: { ...base.tracks.sq1, notes: sq1Notes },
+        sq2: {
+          ...base.tracks.sq2,
+          notes: [{ id: 'q_end', startFrame: 256, durationFrames: 64, pitch: 55 }],
+        },
+        tri: { notes: triNotes },
+      },
+    };
+
+    // Simulate 1200 frames (more than 2 full 576f $D0 cycles) for 100% bit-exact APU parity!
+    const { unoptimized, optimized } = assertPlaybackIdentical(song, 1200);
+    // Sq1 kept the author's optimal 4-bar $D1 loop (tie -> preserves author structure)
+    expect(optimized.optimization!.finiteLoopsUnrolled.sq1).toBe(false);
+    // Tri unrolled and collapsed all 9 identical 1-bar riffs down to ONE single 1-bar $D0 fold!
+    expect(optimized.optimization!.finiteLoopsUnrolled.tri).toBe(true);
+    expect(optimized.optimization!.infiniteLoopFolded.tri).toBe(true);
+    expect(optimized.tracks.tri.length).toBeLessThan(unoptimized.tracks.tri.length * 0.5);
+    // Sq2 unrolled its silent loop into smaller rests/loop
+    expect(optimized.tracks.sq2.length).toBeLessThan(unoptimized.tracks.sq2.length);
+  });
+
   it('coalesces contiguous identical-pitch Triangle notes without merging Square re-triggers', () => {
     const base = createEmptySong('Triangle Coalesce');
     // Tempo 5 ($FE): 16f + 16f + 16f = 48f (single byte $02 instead of three $05 bytes!),
