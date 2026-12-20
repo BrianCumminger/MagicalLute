@@ -2219,6 +2219,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       const dir: -1 | 1 = e.key === 'ArrowRight' ? 1 : -1;
       if (e.ctrlKey || e.metaKey) {
         stepPlayheadByBar(dir);
+      } else if (e.shiftKey) {
+        seekPlayheadAndKeepInView(playheadFrame + dir * selectedDuration);
       } else {
         seekPlayheadAndKeepInView(playheadFrame + dir);
       }
