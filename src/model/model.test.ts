@@ -36,6 +36,7 @@ import {
   saveBaseRomToLocalStorage,
   saveSongToLocalStorage,
   serializeSong,
+  snapFrameToBarGrid,
   snapToValidDuration,
   stepDuration,
   stepToAdjacentBarLine,
@@ -1208,6 +1209,20 @@ describe('bar-grid multi-section bar lines & persistence', () => {
     expect(findNearestBarLineFrame(events, 126)).toBe(128);
     expect(findNearestBarLineFrame(events, 138)).toBe(140);
     expect(findNearestBarLineFrame(events, 186)).toBe(188);
+
+    // Note insertion grid aligns to each section's bar offset (e.g. 96f bar + 9f pickup, 8f triplets)
+    const pickupEvents: BarChangeEvent[] = [
+      { frame: 0, barFrames: 96, offsetFrames: 9, subdivisions: 4, beatUnit: 4 },
+    ];
+    expect(snapFrameToBarGrid(pickupEvents, 3.2, 3)).toBe(3);
+    expect(snapFrameToBarGrid(pickupEvents, 8.7, 8)).toBe(9);
+    expect(snapFrameToBarGrid(pickupEvents, 16.8, 8)).toBe(17);
+    expect(snapFrameToBarGrid(pickupEvents, 24.4, 8)).toBe(25);
+    expect(snapFrameToBarGrid(pickupEvents, 33.1, 8)).toBe(33);
+    expect(snapFrameToBarGrid(pickupEvents, 104.5, 18)).toBe(105); // reaches next bar downbeat even for non-dividing step
+
+    // Mid-song section with free-time offset snaps relative to its own firstBar (140)
+    expect(snapFrameToBarGrid(events, 155.4, 16)).toBe(156);
   });
 
   it('classifies note values accurately across odd and compound time signatures (7/4, 3/4, 6/8)', () => {

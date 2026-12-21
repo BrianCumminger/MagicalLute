@@ -16,7 +16,8 @@ import {
   NoteAuditioner,
   SongStore,
   computeMovedChannelNotes,
-  computeResizedChannelNotes,
+  computeResizedNotesMap,
+  insertSilenceInSong,
   mergeMonophonicNotes,
   type CopiedNote,
 } from '../../editor/index.ts';
@@ -34,6 +35,7 @@ import {
 } from '../../memory/index.ts';
 import {
   CHANNEL_PITCH_RANGE,
+  SongCompileError,
   classifyBarRelativeDuration,
   clearBaseRomFromLocalStorage,
   compileSong,
@@ -53,6 +55,7 @@ import {
   patchFf1RomWithSong,
   saveBaseRomToLocalStorage,
   serializeSong,
+  snapFrameToBarGrid,
   snapToValidDuration,
   stepDuration,
   stepToAdjacentBarLine,
@@ -67,6 +70,7 @@ import {
 import type { PlaybackTransport, TransportState } from '../../transport/index.ts';
 import { CHANNELS, type ChannelId } from '../../types/index.ts';
 import { mountTemplate } from '../template.ts';
+import aboutHtml from './about.html?raw';
 import templateHtml from './editor.html?raw';
 import { createEnvelopeDialogController } from './envelope-dialog.ts';
 import { mountNoteValueIcon } from './note-icons.ts';
@@ -122,6 +126,7 @@ type DragInteraction =
       readonly startFrame: number;
       readonly originalDuration: number;
       readonly previewDuration: number;
+      readonly targetIds: ReadonlySet<string>;
     }
   | {
       readonly kind: 'move-notes';
@@ -171,6 +176,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const utilityActionBtns = Array.from(
     container.querySelectorAll<HTMLButtonElement>('[data-utility-action]'),
   );
+  const openHelpBtn = container.querySelector<HTMLButtonElement>('[data-action="open-help"]')!;
   const volumeSlider = container.querySelector<HTMLInputElement>('[data-volume-slider]')!;
   const volumeReadout = container.querySelector<HTMLElement>('[data-volume-readout]')!;
 
@@ -261,6 +267,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     } catch {
       // Ignore storage errors.
     }
+    redrawAll();
   });
   const eventsToolbarRow = container.querySelector<HTMLElement>('[data-events-toolbar-row]')!;
   const insertEventBtns = Array.from(
@@ -348,6 +355,23 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const romDownloadBtn = romDialog.querySelector<HTMLButtonElement>('[data-rom-download]')!;
   let cachedBaseRom: StoredBaseRom | null = loadBaseRomFromLocalStorage();
 
+  // About & Keyboard Shortcuts Dialog
+  const helpDialog = container.querySelector<HTMLDialogElement>('[data-help-dialog]')!;
+  const helpAboutEl = helpDialog.querySelector<HTMLElement>('[data-help-about]')!;
+  const helpCloseBtn = helpDialog.querySelector<HTMLButtonElement>('[data-help-close]')!;
+  mountTemplate(helpAboutEl, aboutHtml);
+
+  // Insert Silence Dialog
+  const insertSilenceDialog = container.querySelector<HTMLDialogElement>('[data-insert-silence-dialog]')!;
+  const insSilForm = insertSilenceDialog.querySelector<HTMLFormElement>('[data-ins-sil-form]')!;
+  const insSilDescEl = insertSilenceDialog.querySelector<HTMLElement>('[data-ins-sil-desc]')!;
+  const insSilAmountInput = insertSilenceDialog.querySelector<HTMLInputElement>('[data-ins-sil-amount]')!;
+  const insSilUnitSelect = insertSilenceDialog.querySelector<HTMLSelectElement>('[data-ins-sil-unit]')!;
+  const insSilSummaryEl = insertSilenceDialog.querySelector<HTMLElement>('[data-ins-sil-summary]')!;
+  const insSilCancelBtn = insertSilenceDialog.querySelector<HTMLButtonElement>('[data-ins-sil-cancel]')!;
+  const insSilSubmitBtn = insertSilenceDialog.querySelector<HTMLButtonElement>('[data-ins-sil-submit]')!;
+  const insSilWarningEl = insertSilenceDialog.querySelector<HTMLElement>('[data-ins-sil-warning]')!;
+
   // UI view state
   let activeTool: EditorTool = 'insert';
   let activeChannel: ChannelId = 'sq1';
@@ -357,14 +381,17 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   // Center vertical scroll roughly around C4 (MIDI 60)
   let scrollY = Math.max(0, pitchToRowY(68));
   let playheadFrame = 0;
+  let pastEndPlayhead: number | null = null;
   let playAnchorTimelineFrame = 0;
   let playAnchorScrollX = 0;
+  let lastTransportStatus: TransportState['status'] = 'idle';
   let selectedNoteIds = new Set<string>();
   let noteClipboard: CopiedNote[] = [];
   let hoveredEraseNoteId: string | null = null;
   let hoverInsert: HoverInsertPreview | null = null;
   let marquee: SelectionMarquee | null = null;
   let hoveredKeyPitch: number | null = null;
+  let hoveredRollPitch: number | null = null;
   let eventHits: EventChipHit[] = [];
   let drag: DragInteraction = { kind: 'none' };
   let dragClientX = 0;
@@ -379,7 +406,28 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   let lastLengthModeForToolbar: LengthDisplayMode | null = null;
   let syncingHScroll = false;
   let draggingHScroll = false;
+  let draggingRangeSlider: HTMLInputElement | null = null;
   let lastLoadedCompiled: CompiledSong | null = null;
+
+  // Blur range sliders after mouse/pointer use so Space and other keyboard shortcuts work immediately
+  for (const slider of Array.from(
+    container.querySelectorAll<HTMLInputElement>('input[type="range"]'),
+  )) {
+    const markDragging = () => {
+      draggingRangeSlider = slider;
+    };
+    const blurIfMouse = () => {
+      if (draggingRangeSlider === slider) {
+        draggingRangeSlider = null;
+        slider.blur();
+      }
+    };
+    slider.addEventListener('pointerdown', markDragging);
+    slider.addEventListener('mousedown', markDragging);
+    slider.addEventListener('pointerup', blurIfMouse);
+    slider.addEventListener('mouseup', blurIfMouse);
+    slider.addEventListener('change', blurIfMouse);
+  }
 
   // Restore persisted Length display mode ('frames' vs 'relative')
   try {
@@ -434,15 +482,23 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       envelopeDialog.isOpen() ||
       importDialog.open ||
       exportDialog.open ||
-      romDialog.open
+      romDialog.open ||
+      helpDialog.open ||
+      insertSilenceDialog.open
     );
   }
 
   function clearHoverState(): void {
-    if (hoverInsert !== null || hoveredEraseNoteId !== null || hoveredKeyPitch !== null) {
+    if (
+      hoverInsert !== null ||
+      hoveredEraseNoteId !== null ||
+      hoveredKeyPitch !== null ||
+      hoveredRollPitch !== null
+    ) {
       hoverInsert = null;
       hoveredEraseNoteId = null;
       hoveredKeyPitch = null;
+      hoveredRollPitch = null;
       redrawAll();
     }
   }
@@ -489,6 +545,27 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   }
 
+  function buildResizeDurationMap(
+    song: Song,
+    resizeDrag: Extract<DragInteraction, { readonly kind: 'resize-note' }>,
+  ): Map<string, number> {
+    const map = new Map<string, number>();
+    const delta = resizeDrag.previewDuration - resizeDrag.originalDuration;
+    if (delta === 0) return map;
+
+    for (const n of song.tracks[activeChannel].notes) {
+      if (!resizeDrag.targetIds.has(n.id)) continue;
+      if (n.id === resizeDrag.noteId) {
+        map.set(n.id, resizeDrag.previewDuration);
+      } else {
+        const tempo = getTempoAtFrame(song.tempoEvents, n.startFrame);
+        const snapped = snapToValidDuration(Math.max(1, n.durationFrames + delta), tempo);
+        map.set(n.id, snapped);
+      }
+    }
+    return map;
+  }
+
   function computeDragPreviewNotes(song: Song): readonly SongNote[] | null {
     const baseNotes = song.tracks[activeChannel].notes;
     if (drag.kind === 'move-notes') {
@@ -502,7 +579,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       );
     }
     if (drag.kind === 'resize-note') {
-      return computeResizedChannelNotes(baseNotes, drag.noteId, drag.previewDuration);
+      return computeResizedNotesMap(baseNotes, buildResizeDurationMap(song, drag));
     }
     if (drag.kind === 'insert-drag') {
       const previewNote: SongNote = {
@@ -522,12 +599,21 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       scrollY,
       pxPerFrame,
       playheadFrame,
+      returnAnchorFrame:
+        returnOnPauseCheck.checked && transport.getState().status === 'playing'
+          ? playAnchorTimelineFrame
+          : null,
       activeChannel,
       selectedNoteIds,
       hoveredEraseNoteId,
       hoverInsert,
       marquee,
-      hoveredKeyPitch: drag.kind === 'insert-drag' ? drag.pitch : hoveredKeyPitch,
+      hoveredKeyPitch:
+        drag.kind === 'insert-drag'
+          ? drag.pitch
+          : drag.kind === 'move-notes'
+            ? drag.anchorPitch + drag.deltaPitch
+            : (hoveredKeyPitch ?? hoveredRollPitch),
       activeChannelNotesOverride: computeDragPreviewNotes(song),
     };
   }
@@ -637,7 +723,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       lastLoadedCompiled = snap.compiled;
       const tState = transport.getState();
       const wasPlaying = tState.status === 'playing';
-      const visualFrame = toVisualFrame(tState.frame, song);
+      const visualFrame = pastEndPlayhead ?? toVisualFrame(tState.frame, song);
 
       transport.load(
         snap.compiled.loaded.memory,
@@ -646,7 +732,11 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       );
 
       if (visualFrame > 0 && visualFrame < snap.compiled.totalFrames) {
+        pastEndPlayhead = null;
         transport.seekToFrame(timelineFrameToEngineFrame(visualFrame, song.finiteLoops));
+      } else if (pastEndPlayhead !== null) {
+        pastEndPlayhead = Math.min(pastEndPlayhead, getMaxPlayheadFrame(song));
+        playheadFrame = pastEndPlayhead;
       }
       if (wasPlaying) {
         void transport.play();
@@ -753,6 +843,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     activeTool = tool;
     if (tool !== 'insert') hoverInsert = null;
     if (tool !== 'erase') hoveredEraseNoteId = null;
+    if (tool !== 'select') hoveredRollPitch = null;
     rollCanvas.style.cursor = '';
     for (const btn of toolBtns) {
       btn.classList.toggle('is-active', btn.dataset.tool === tool);
@@ -781,7 +872,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     const tempo = getTempoAtFrame(song.tempoEvents, Math.max(0, Math.floor(rawFrame)));
     const smallest = getSortedTempoDurations(tempo)[0]?.frames ?? 1;
     const step = altFine ? smallest : selectedDuration;
-    let snapped = Math.max(0, Math.round(rawFrame / step) * step);
+    const snapped = snapFrameToBarGrid(song.barEvents, rawFrame, step);
 
     // Magnetic snap to the end of the nearest note on the active channel (within 6 px)
     const notes = song.tracks[activeChannel].notes;
@@ -804,17 +895,38 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (song.channelModes[activeChannel] !== 'enabled') return null;
 
     const notes = song.tracks[activeChannel].notes;
+
+    // Pass 1: exact note body [x0, x1) so adjacent same-pitch notes never steal
+    // the previous note's right-edge resize handle via their left diamond halo.
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       const rowY = pitchToRowY(n.pitch) - scrollY;
       if (canvasY < rowY - 2 || canvasY > rowY + KEY_ROW_HEIGHT + 2) continue;
 
       const x0 = frameToX(n.startFrame, scrollX, pxPerFrame);
-      const w = Math.max(8, n.durationFrames * pxPerFrame);
-      const x1 = x0 + w;
+      const x1 = frameToX(n.startFrame + n.durationFrames, scrollX, pxPerFrame);
+      const rawW = x1 - x0;
 
-      if (canvasX >= x0 - 7 && canvasX <= x1 + 4) {
-        const onRightEdge = w >= 12 && canvasX >= x1 - 7;
+      if (canvasX >= x0 && canvasX < x1) {
+        const edgeZone = Math.min(7, Math.max(3, Math.floor(rawW * 0.35)));
+        const onRightEdge = rawW >= 8 && canvasX >= x1 - edgeZone;
+        return { note: n, onRightEdge };
+      }
+    }
+
+    // Pass 2: forgiving halo around isolated note diamonds (left) and tails (right)
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      const rowY = pitchToRowY(n.pitch) - scrollY;
+      if (canvasY < rowY - 2 || canvasY > rowY + KEY_ROW_HEIGHT + 2) continue;
+
+      const x0 = frameToX(n.startFrame, scrollX, pxPerFrame);
+      const rawW = n.durationFrames * pxPerFrame;
+      const x1 = x0 + Math.max(8, rawW);
+
+      if (canvasX >= x0 - 6 && canvasX <= x1 + 4) {
+        const edgeZone = Math.min(7, Math.max(3, Math.floor(rawW * 0.35)));
+        const onRightEdge = rawW >= 8 && canvasX >= x1 - edgeZone;
         return { note: n, onRightEdge };
       }
     }
@@ -958,6 +1070,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     );
     if (!confirmed) return;
     transport.stop();
+    pastEndPlayhead = null;
+    playAnchorTimelineFrame = 0;
+    playAnchorScrollX = 0;
     selectedNoteIds.clear();
     store.replaceSong(createEmptySong());
   });
@@ -986,6 +1101,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       try {
         const song = deserializeSong(text);
         transport.stop();
+        pastEndPlayhead = null;
+        playAnchorTimelineFrame = 0;
+        playAnchorScrollX = 0;
         selectedNoteIds.clear();
         store.replaceSong(song);
       } catch (err) {
@@ -1108,6 +1226,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         title: 'Imported Song',
       });
       transport.stop();
+      pastEndPlayhead = null;
+      playAnchorTimelineFrame = 0;
+      playAnchorScrollX = 0;
       selectedNoteIds.clear();
       store.replaceSong(imported);
       importDialog.close();
@@ -1153,6 +1274,14 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     setUtilitiesMenuOpen(Boolean(utilitiesMenu.hidden));
   });
 
+  openHelpBtn.addEventListener('click', () => {
+    setUtilitiesMenuOpen(false);
+    clearHoverState();
+    helpDialog.showModal();
+  });
+
+  helpCloseBtn.addEventListener('click', () => helpDialog.close());
+
   function refreshRomDialog(): void {
     if (cachedBaseRom) {
       const hdrLabel = cachedBaseRom.headerSize === 16 ? 'iNES header' : 'headerless';
@@ -1190,6 +1319,79 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
   }
 
+  function refreshInsertSilenceDialog(): number {
+    insSilAmountInput.classList.remove('is-invalid');
+    insSilWarningEl.hidden = true;
+    insSilSubmitBtn.disabled = false;
+
+    const song = getSong();
+    const activeBar = getBarSectionAtFrame(song.barEvents, playheadFrame);
+    const barFrames = activeBar.barFrames;
+    const raw = insSilAmountInput.value.trim();
+
+    if (!/^\d+$/.test(raw)) {
+      insSilAmountInput.classList.add('is-invalid');
+      insSilSummaryEl.textContent = '';
+      insSilWarningEl.textContent = 'Duration must be a positive integer.';
+      insSilWarningEl.hidden = false;
+      insSilSubmitBtn.disabled = true;
+      return 0;
+    }
+
+    const amount = Number.parseInt(raw, 10);
+    if (amount <= 0) {
+      insSilAmountInput.classList.add('is-invalid');
+      insSilSummaryEl.textContent = '';
+      insSilWarningEl.textContent = 'Duration must be at least 1.';
+      insSilWarningEl.hidden = false;
+      insSilSubmitBtn.disabled = true;
+      return 0;
+    }
+
+    const isBars = insSilUnitSelect.value === 'bars';
+    const deltaFrames = isBars ? amount * barFrames : amount;
+    insSilSummaryEl.textContent = isBars
+      ? `= ${deltaFrames} frames (${amount} bar${amount === 1 ? '' : 's'} × ${barFrames}f)`
+      : `= ${deltaFrames} frame${deltaFrames === 1 ? '' : 's'}`;
+
+    try {
+      compileSong(insertSilenceInSong(song, playheadFrame, deltaFrames));
+    } catch (err) {
+      if (err instanceof SongCompileError) {
+        insSilAmountInput.classList.add('is-invalid');
+        insSilWarningEl.textContent = `Warning: ${err.message}`;
+        insSilWarningEl.hidden = false;
+      }
+    }
+
+    return deltaFrames;
+  }
+
+  insSilAmountInput.addEventListener('input', refreshInsertSilenceDialog);
+  insSilAmountInput.addEventListener('change', refreshInsertSilenceDialog);
+  insSilUnitSelect.addEventListener('change', () => {
+    const barFrames = getBarSectionAtFrame(getSong().barEvents, playheadFrame).barFrames;
+    const cur = Number.parseInt(insSilAmountInput.value.trim(), 10);
+    if (Number.isFinite(cur) && cur > 0) {
+      insSilAmountInput.value =
+        insSilUnitSelect.value === 'frames'
+          ? String(cur * barFrames)
+          : String(Math.max(1, Math.round(cur / barFrames)));
+    }
+    refreshInsertSilenceDialog();
+  });
+  insSilCancelBtn.addEventListener('click', () => insertSilenceDialog.close());
+  insSilForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const deltaFrames = refreshInsertSilenceDialog();
+    if (deltaFrames <= 0) return;
+    const at = playheadFrame;
+    store.insertSilence(at, deltaFrames);
+    insertSilenceDialog.close();
+    statusEl.classList.remove('is-error');
+    statusEl.textContent = `Inserted ${deltaFrames}f of silence before frame ${at} (Ctrl+Z to undo)`;
+  });
+
   for (const btn of utilityActionBtns) {
     btn.addEventListener('click', () => {
       const action = btn.dataset.utilityAction;
@@ -1218,6 +1420,13 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
           }
           statusEl.textContent = `Cleaned redundant data: removed ${parts.join(', ')} (Ctrl+Z to undo)`;
         }
+      } else if (action === 'insert-silence') {
+        clearHoverState();
+        insSilDescEl.textContent = `Insert silence immediately before frame ${playheadFrame}. Notes and events at or after frame ${playheadFrame} will shift forward.`;
+        insSilUnitSelect.value = 'bars';
+        insSilAmountInput.value = '1';
+        refreshInsertSilenceDialog();
+        insertSilenceDialog.showModal();
       } else if (action === 'write-ff1-rom') {
         clearHoverState();
         refreshRomDialog();
@@ -1317,8 +1526,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   });
 
   const MIN_ZOOM_PX = 0.45;
-  const MAX_ZOOM_PX = 14;
-  const ZOOM_STEP_LEVELS = [0.45, 0.65, 0.9, 1.25, 1.75, 2.5, 3.5, 4.5, 6, 8, 10.5, 14] as const;
+  const MAX_ZOOM_PX = 32;
+  const ZOOM_STEP_LEVELS = [0.45, 0.65, 0.9, 1.25, 1.75, 2.5, 3.5, 4.5, 6, 8, 10.5, 14, 18, 24, 32] as const;
 
   function applyZoom(nextPxPerFrame: number, mouseAnchorX?: number): void {
     const clampedPx = Math.max(MIN_ZOOM_PX, Math.min(MAX_ZOOM_PX, nextPxPerFrame));
@@ -1407,9 +1616,44 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     return maxEnd;
   }
 
+  function getMaxPlayheadFrame(song: Song): number {
+    const songEnd = getSongEndFrame(song);
+    const endBar = getBarSectionAtFrame(song.barEvents, songEnd).barFrames;
+    return songEnd + endBar * 2;
+  }
+
+  function seekToTimelineFrame(targetFrame: number, updateAnchor = true): void {
+    const song = getSong();
+    const songEnd = getSongEndFrame(song);
+    const maxFrame = getMaxPlayheadFrame(song);
+    const clamped = Math.max(0, Math.min(maxFrame, Math.round(targetFrame)));
+
+    if (updateAnchor) {
+      playAnchorTimelineFrame = clamped;
+      playAnchorScrollX = scrollX;
+    }
+
+    if (clamped < songEnd && store.getSnapshot().compiled !== null && transport.getState().loaded) {
+      pastEndPlayhead = null;
+      transport.seekToFrame(timelineFrameToEngineFrame(clamped, song.finiteLoops));
+    } else {
+      // At/past playable data OR while the song has a compile error (transport not loaded):
+      // update the visual playhead directly so scrubbing, stepping, and pasting always work.
+      pastEndPlayhead = clamped;
+      if (transport.getState().status === 'playing') {
+        transport.pause();
+      }
+      playheadFrame = clamped;
+      playheadReadout.textContent = `${playheadFrame}f (${(playheadFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
+      syncBarSectionInputs();
+      rebuildLengthButtons();
+      redrawAll();
+    }
+  }
+
   function seekPlayheadAndKeepInView(targetFrame: number, alignFraction?: number): void {
     const song = getSong();
-    const clamped = Math.max(0, Math.round(targetFrame));
+    const clamped = Math.max(0, Math.min(getMaxPlayheadFrame(song), Math.round(targetFrame)));
     const viewW = rollWrap.clientWidth || 600;
     const nextPx = frameToX(clamped, scrollX, pxPerFrame);
 
@@ -1421,9 +1665,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       scrollX = Math.max(0, clamped * pxPerFrame - (viewW - 20));
     }
 
-    playAnchorTimelineFrame = clamped;
-    playAnchorScrollX = scrollX;
-    transport.seekToFrame(timelineFrameToEngineFrame(clamped, song.finiteLoops));
+    seekToTimelineFrame(clamped);
   }
 
   function stepPlayheadByBar(direction: -1 | 1): void {
@@ -1442,26 +1684,39 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     stepPlayheadByBar(-1);
   });
 
+  function returnPlayheadToAnchor(): void {
+    const viewW = rollWrap.clientWidth || 600;
+    const currentAnchorX = frameToX(playAnchorTimelineFrame, scrollX, pxPerFrame);
+    if (currentAnchorX < 0 || currentAnchorX > viewW) {
+      const savedAnchorX = frameToX(playAnchorTimelineFrame, playAnchorScrollX, pxPerFrame);
+      if (savedAnchorX >= 0 && savedAnchorX <= viewW) {
+        scrollX = playAnchorScrollX;
+      } else {
+        scrollX = Math.max(0, playAnchorTimelineFrame * pxPerFrame - viewW * 0.15);
+      }
+    }
+    seekToTimelineFrame(playAnchorTimelineFrame, false);
+  }
+
   togglePlayBtn.addEventListener('click', () => {
     auditioner.stop();
     if (transport.getState().status === 'playing') {
       transport.pause();
       if (returnOnPauseCheck.checked) {
-        const viewW = rollWrap.clientWidth || 600;
-        const anchorX = frameToX(playAnchorTimelineFrame, playAnchorScrollX, pxPerFrame);
-        if (anchorX >= 0 && anchorX <= viewW) {
-          scrollX = playAnchorScrollX;
-        } else {
-          scrollX = Math.max(0, playAnchorTimelineFrame * pxPerFrame - viewW * 0.15);
-        }
-        transport.seekToFrame(
-          timelineFrameToEngineFrame(playAnchorTimelineFrame, getSong().finiteLoops),
-        );
-        redrawAll();
+        returnPlayheadToAnchor();
       }
     } else {
-      playAnchorTimelineFrame = playheadFrame;
-      playAnchorScrollX = scrollX;
+      if (!store.getSnapshot().compiled) return;
+      if (pastEndPlayhead !== null) {
+        pastEndPlayhead = null;
+        playAnchorTimelineFrame = 0;
+        playAnchorScrollX = 0;
+        scrollX = 0;
+        transport.seekToFrame(0);
+      } else {
+        playAnchorTimelineFrame = playheadFrame;
+        playAnchorScrollX = scrollX;
+      }
       if (!transport.getState().loaded) syncTransportFromStore();
       void transport.play();
     }
@@ -1560,9 +1815,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (y < RULER_HEIGHT) {
       drag = { kind: 'scrub-playhead' };
       const targetTimelineFrame = snapPlayheadToBarLine(x, e.altKey);
-      playAnchorTimelineFrame = targetTimelineFrame;
-      playAnchorScrollX = scrollX;
-      transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
+      seekToTimelineFrame(targetTimelineFrame);
       return;
     }
 
@@ -1570,17 +1823,25 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     const lane: 'playback' | SquareChannelId =
       rowIdx === 0 ? 'playback' : rowIdx === 1 ? 'sq1' : 'sq2';
 
-    // Check chips top-down (last drawn = highest visual priority, e.g. Tempo chip over Loop bar)
+    // Check chips top-down (last drawn = highest visual priority, e.g. Tempo chip over Loop bar).
+    // Holding Shift bypasses chip hit-testing so you can insert a new event right next to an existing chip.
     let hit: EventChipHit | null = null;
-    for (let i = eventHits.length - 1; i >= 0; i--) {
-      const h = eventHits[i];
-      if (h.lane === lane && x >= h.x && x <= h.x + h.width) {
-        hit = h;
-        break;
+    if (!e.shiftKey) {
+      for (let i = eventHits.length - 1; i >= 0; i--) {
+        const h = eventHits[i];
+        if (h.lane === lane && x >= h.x && x <= h.x + h.width) {
+          hit = h;
+          break;
+        }
       }
     }
 
-    const snappedFrame = hit ? hit.frame : snapFrameForInsert(xToFrame(x, scrollX, pxPerFrame), e.altKey);
+    const rawEventFrame = Math.max(0, xToFrame(x, scrollX, pxPerFrame));
+    const snappedFrame = hit
+      ? hit.frame
+      : pxPerFrame >= 14 || e.altKey
+        ? Math.round(rawEventFrame)
+        : snapFrameForInsert(rawEventFrame, true);
 
     if (lane === 'playback') {
       clearHoverState();
@@ -1656,6 +1917,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     const y = dragClientY - rect.top;
     const rawFrame = xToFrame(x, scrollX, pxPerFrame);
     const pitch = rowYToPitch(y + scrollY);
+    hoveredRollPitch = pitch;
     marquee = {
       startFrame: drag.startFrame,
       endFrame: rawFrame,
@@ -1810,13 +2072,14 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
           selectedNoteIds = new Set([hit.note.id]);
         }
         syncSelectionButtons();
-        if (hit.onRightEdge && selectedNoteIds.size === 1) {
+        if (hit.onRightEdge) {
           drag = {
             kind: 'resize-note',
             noteId: hit.note.id,
             startFrame: hit.note.startFrame,
             originalDuration: hit.note.durationFrames,
             previewDuration: hit.note.durationFrames,
+            targetIds: new Set(selectedNoteIds),
           };
         } else {
           drag = {
@@ -1852,6 +2115,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
           startFrame: hit.note.startFrame,
           originalDuration: hit.note.durationFrames,
           previewDuration: hit.note.durationFrames,
+          targetIds: new Set([hit.note.id]),
         };
       } else {
         drag = {
@@ -1917,9 +2181,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (drag.kind === 'scrub-playhead') {
       const evRect = eventsCanvas.getBoundingClientRect();
       const targetTimelineFrame = snapPlayheadToBarLine(e.clientX - evRect.left, e.altKey);
-      playAnchorTimelineFrame = targetTimelineFrame;
-      playAnchorScrollX = scrollX;
-      transport.seekToFrame(timelineFrameToEngineFrame(targetTimelineFrame, getSong().finiteLoops));
+      seekToTimelineFrame(targetTimelineFrame);
       return;
     }
 
@@ -1989,6 +2251,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       const snappedFrame = snapFrameForInsert(rawFrame, e.altKey);
       const nextDf = snappedFrame - drag.anchorFrame;
       const nextDp = pitch - drag.anchorPitch;
+      hoveredRollPitch = pitch;
       if (nextDf !== drag.deltaFrames || nextDp !== drag.deltaPitch) {
         const pitchChanged = nextDp !== drag.deltaPitch;
         drag = { ...drag, deltaFrames: nextDf, deltaPitch: nextDp };
@@ -2013,11 +2276,15 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     }
 
     if (drag.kind === 'erase-drag') {
+      const pitchChanged = hoveredRollPitch !== pitch;
+      hoveredRollPitch = pitch;
       const hit = hitTestActiveNote(x, y);
       if (hit) {
         selectedNoteIds.delete(hit.note.id);
         hoveredEraseNoteId = null;
         store.deleteNotes(activeChannel, new Set([hit.note.id]));
+      } else if (pitchChanged) {
+        redrawAll();
       }
       return;
     }
@@ -2026,9 +2293,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     const insideRoll =
       e.target === rollCanvas && x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
     if (!insideRoll) {
-      if (hoverInsert !== null || hoveredEraseNoteId !== null) {
+      if (hoverInsert !== null || hoveredEraseNoteId !== null || hoveredRollPitch !== null) {
         hoverInsert = null;
         hoveredEraseNoteId = null;
+        hoveredRollPitch = null;
         redrawAll();
       }
       if (activeTool === 'select') {
@@ -2043,6 +2311,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     if (activeTool === 'insert' && getSong().channelModes[activeChannel] === 'enabled' && inRange) {
       cursorReadout.textContent = `${formatPitchName(pitch)} | Frame ${snappedFrame} (${(snappedFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
       hoveredEraseNoteId = null;
+      hoveredRollPitch = pitch;
       const hit = hitTestActiveNote(x, y);
       if (hit) {
         rollCanvas.style.cursor = hit.onRightEdge ? 'ew-resize' : 'grab';
@@ -2066,12 +2335,15 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       hoverInsert = null;
       const hit = hitTestActiveNote(x, y);
       const nextEraseId = hit ? hit.note.id : null;
-      if (nextEraseId !== hoveredEraseNoteId) {
+      const pitchChanged = hoveredRollPitch !== pitch;
+      hoveredRollPitch = pitch;
+      if (nextEraseId !== hoveredEraseNoteId || pitchChanged) {
         hoveredEraseNoteId = nextEraseId;
         redrawAll();
       }
     } else if (activeTool === 'select') {
-      // Select tool: show start frame, note name, and length of the note being hovered over
+      // Select tool: show start frame, note name, and length of the note being hovered over,
+      // and highlight the current row's note name on the sideways piano keyboard.
       const hit = hitTestActiveNote(x, y);
       if (hit) {
         const n = hit.note;
@@ -2081,7 +2353,9 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         cursorReadout.textContent = '';
         rollCanvas.style.cursor = '';
       }
-      if (hoverInsert !== null || hoveredEraseNoteId !== null) {
+      const pitchChanged = hoveredRollPitch !== pitch;
+      hoveredRollPitch = pitch;
+      if (hoverInsert !== null || hoveredEraseNoteId !== null || pitchChanged) {
         hoverInsert = null;
         hoveredEraseNoteId = null;
         redrawAll();
@@ -2089,9 +2363,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     } else {
       cursorReadout.textContent = `${formatPitchName(pitch)} | Frame ${snappedFrame} (${(snappedFrame / NTSC_FRAME_RATE).toFixed(2)}s)`;
       rollCanvas.style.cursor = '';
-      if (hoverInsert !== null || hoveredEraseNoteId !== null) {
+      if (hoverInsert !== null || hoveredEraseNoteId !== null || hoveredRollPitch !== null) {
         hoverInsert = null;
         hoveredEraseNoteId = null;
+        hoveredRollPitch = null;
         redrawAll();
       }
     }
@@ -2099,6 +2374,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   function onWindowMouseUp(): void {
     draggingHScroll = false;
+    if (draggingRangeSlider) {
+      draggingRangeSlider.blur();
+      draggingRangeSlider = null;
+    }
     stopMarqueeAutoScroll();
     const finished = drag;
     drag = { kind: 'none' };
@@ -2131,7 +2410,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       }
     } else if (finished.kind === 'resize-note') {
       if (finished.previewDuration !== finished.originalDuration) {
-        store.resizeNote(activeChannel, finished.noteId, finished.previewDuration);
+        store.resizeNotes(activeChannel, buildResizeDurationMap(getSong(), finished));
       } else {
         redrawAll();
       }
@@ -2250,9 +2529,34 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   }
 
   function onTransportUpdate(state: TransportState): void {
+    const prevStatus = lastTransportStatus;
+    lastTransportStatus = state.status;
+
+    if (
+      prevStatus === 'playing' &&
+      state.status === 'stopped' &&
+      state.lastResult?.stopped &&
+      returnOnPauseCheck.checked
+    ) {
+      returnPlayheadToAnchor();
+      return;
+    }
+
     const song = getSong();
     const isPlaying = state.status === 'playing';
-    playheadFrame = toVisualFrame(state.frame, song);
+    if (isPlaying) {
+      pastEndPlayhead = null;
+      playheadFrame = toVisualFrame(state.frame, song);
+    } else if (pastEndPlayhead !== null) {
+      pastEndPlayhead = Math.min(pastEndPlayhead, getMaxPlayheadFrame(song));
+      playheadFrame = pastEndPlayhead;
+    } else {
+      const visual = toVisualFrame(state.frame, song);
+      playheadFrame =
+        song.loop === null && state.lastResult?.stopped
+          ? Math.min(visual, getSongEndFrame(song))
+          : visual;
+    }
     togglePlayBtn.classList.toggle('is-playing', isPlaying);
     togglePlayBtn.title = isPlaying ? 'Pause (Space)' : 'Play (Space)';
     togglePlayBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
@@ -2283,10 +2587,15 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   function onWindowPointerUp(): void {
     draggingHScroll = false;
+    if (draggingRangeSlider) {
+      draggingRangeSlider.blur();
+      draggingRangeSlider = null;
+    }
   }
 
   function onWindowBlur(): void {
     draggingHScroll = false;
+    hoveredRollPitch = null;
     stopMarqueeAutoScroll();
     if (drag.kind !== 'none' || marquee !== null) {
       if (drag.kind === 'insert-drag') {

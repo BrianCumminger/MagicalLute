@@ -887,12 +887,12 @@ code {
   border-color: var(--border-control);
   padding: 0;
   width: min(440px, 92vw);
+  overflow: visible;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
 }
 
 .daw-dialog-wide {
   width: min(760px, 94vw);
-  overflow: visible;
 }
 
 .dialog-warning-pane {
@@ -1200,4 +1200,99 @@ code {
   font-family: var(--font-mono);
   font-size: 0.8rem;
   color: #9cc0ff;
+}
+
+.btn-help {
+  min-width: 28px;
+  font-weight: 700;
+}
+
+.daw-dialog-help {
+  width: min(720px, 95vw);
+}
+
+.help-about {
+  padding: 0.65rem 0.8rem;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.help-about p {
+  margin: 0;
+}
+
+.help-about p + p {
+  margin-top: 0.45rem;
+}
+
+.help-about code {
+  font-family: var(--font-mono);
+  font-size: 0.79rem;
+  color: #b7d2ff;
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1.1rem;
+}
+
+@media (max-width: 640px) {
+  .shortcut-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.shortcut-group h4 {
+  margin: 0 0 0.4rem;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.shortcut-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.shortcut-list > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.79rem;
+  padding-bottom: 0.22rem;
+  border-bottom: 1px solid #222735;
+}
+
+.shortcut-list > div:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.shortcut-list dt {
+  color: var(--text-primary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.shortcut-list dd {
+  margin: 0;
+  color: var(--text-secondary);
+  text-align: right;
+}
+
+.shortcut-list kbd {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.25;
+  padding: 0.08rem 0.32rem;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-control);
+  color: #e6ecfa;
 }

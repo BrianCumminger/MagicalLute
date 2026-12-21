@@ -35,6 +35,7 @@ export {
   getBarSectionAtFrame,
   normalizeBarEvents,
   normalizeBeatUnit,
+  snapFrameToBarGrid,
   stepToAdjacentBarLine,
   type BarLineMark,
 } from './bar-grid.ts';

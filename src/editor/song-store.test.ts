@@ -279,4 +279,91 @@ describe('SongStore', () => {
     store.pasteNotes('tri', 0, [{ offsetFrame: 0, durationFrames: 16, pitch: 95 }]);
     expect(store.getSnapshot().song.tracks.tri.notes[0].pitch).toBe(83);
   });
+
+  it('resizes multiple selected notes in one undoable step while preserving consecutive onsets', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Multi Resize'),
+      persistToStorage: false,
+    });
+    const id1 = store.insertNote('sq1', 0, 16, 60);
+    const id2 = store.insertNote('sq1', 16, 16, 60);
+    const id3 = store.insertNote('sq1', 32, 16, 60);
+
+    // Shorten all 3 consecutive same-pitch notes from 16f to 8f (staccato) in one step
+    store.resizeNotes(
+      'sq1',
+      new Map([
+        [id1, 8],
+        [id2, 8],
+        [id3, 8],
+      ]),
+    );
+    expect(store.getSnapshot().song.tracks.sq1.notes.map((n) => [n.startFrame, n.durationFrames])).toEqual([
+      [0, 8],
+      [16, 8],
+      [32, 8],
+    ]);
+
+    // Lengthen all 3 to 24f -> consecutive onsets at 16 and 32 are preserved (trimming prior tails cleanly)
+    store.resizeNotes(
+      'sq1',
+      new Map([
+        [id1, 24],
+        [id2, 24],
+        [id3, 24],
+      ]),
+    );
+    expect(store.getSnapshot().song.tracks.sq1.notes.map((n) => [n.startFrame, n.durationFrames])).toEqual([
+      [0, 16],
+      [16, 16],
+      [32, 24],
+    ]);
+
+    // Single Undo returns directly to [8, 8, 8]
+    expect(store.undo()).toBe(true);
+    expect(store.getSnapshot().song.tracks.sq1.notes.map((n) => n.durationFrames)).toEqual([8, 8, 8]);
+  });
+
+  it('inserts silence before atFrame, shifting notes, events, and loop bounds as one undoable step', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Insert Silence'),
+      persistToStorage: false,
+    });
+    store.insertNote('sq1', 0, 16, 60);
+    store.insertNote('sq1', 16, 16, 64);
+    store.insertNote('tri', 0, 32, 48); // straddles frame 16 -> trimmed at 16
+    store.setTempoEvent(16, 2);
+    store.setEnvelopeEvent('sq1', 16, 'pattern', 4);
+    store.setBarEvent(32, 48, 0, 3, 4);
+    store.setLoop({ startFrame: 16, endFrame: 64 });
+    store.upsertFiniteLoop({ startFrame: 16, endFrame: 32, repeatCount: 1 });
+
+    // Insert 64 frames (1 bar) of silence immediately before frame 16
+    store.insertSilence(16, 64);
+
+    const song = store.getSnapshot().song;
+    expect(song.tracks.sq1.notes.map((n) => [n.startFrame, n.durationFrames])).toEqual([
+      [0, 16],
+      [80, 16],
+    ]);
+    expect(song.tracks.tri.notes.map((n) => [n.startFrame, n.durationFrames])).toEqual([[0, 16]]);
+    expect(song.tempoEvents).toEqual([
+      { frame: 0, tempoIndex: 5 },
+      { frame: 80, tempoIndex: 2 },
+    ]);
+    expect(song.tracks.sq1.envelopeEvents.find((e) => e.kind === 'pattern' && e.value === 4)?.frame).toBe(80);
+    expect(song.barEvents.map((e) => e.frame)).toEqual([0, 96]);
+    expect(song.loop).toEqual({ startFrame: 80, endFrame: 128 });
+    expect(song.finiteLoops[0]).toMatchObject({ startFrame: 80, endFrame: 96 });
+
+    // Inserting before frame 0 keeps frame-0 pinned tempo/envelope/bar events at 0 while shifting notes
+    store.insertSilence(0, 16);
+    const afterStart = store.getSnapshot().song;
+    expect(afterStart.tempoEvents[0].frame).toBe(0);
+    expect(afterStart.tracks.sq1.notes[0].startFrame).toBe(16);
+
+    // Undo restores cleanly
+    expect(store.undo()).toBe(true);
+    expect(store.getSnapshot().song.tracks.sq1.notes[0].startFrame).toBe(0);
+  });
 });

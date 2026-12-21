@@ -278,3 +278,75 @@ export function findNearestBarLineFrame(
   }
   return bestFrame;
 }
+
+/**
+ * Snaps `rawFrame` to the nearest `step`-frame grid point aligned to the active bar section:
+ * - Inside a section's free-time/pickup region `[secStart, firstBar)`, aligns to `secStart`
+ *   (and also considers `firstBar` so Bar 1's downbeat is directly reachable).
+ * - Inside regular bars `[firstBar, secEnd)`, aligns to the current bar's downbeat `barStart`
+ *   (and also considers `nextBar` / `secEnd` so bar boundaries are always reachable even when
+ *   `step` does not evenly divide `barFrames`).
+ */
+export function snapFrameToBarGrid(
+  barEvents: readonly BarChangeEvent[],
+  rawFrame: number,
+  step: number,
+): number {
+  const f = Math.max(0, rawFrame);
+  const s = Math.max(1, Math.round(step));
+  const sections = barEvents.length > 0
+    ? barEvents
+    : [{ frame: 0, barFrames: 64, offsetFrames: 0, subdivisions: 4, beatUnit: 4 as const }];
+
+  let sIdx = 0;
+  for (let i = 1; i < sections.length; i++) {
+    if (sections[i].frame <= f) sIdx = i;
+    else break;
+  }
+
+  const sec = sections[sIdx];
+  const secStart = sec.frame;
+  const secEnd = sIdx + 1 < sections.length ? sections[sIdx + 1].frame : Infinity;
+  const bar = Math.max(1, sec.barFrames);
+  const firstBar = secStart + Math.max(0, sec.offsetFrames);
+
+  const candidates: number[] = [];
+
+  if (f < firstBar) {
+    const k = Math.max(0, Math.round((f - secStart) / s));
+    const snapped = secStart + k * s;
+    if (snapped <= firstBar && snapped <= secEnd) {
+      candidates.push(snapped);
+    }
+    if (firstBar <= secEnd) {
+      candidates.push(firstBar);
+    }
+    candidates.push(secStart);
+  } else {
+    const barIndex = Math.floor((f - firstBar) / bar);
+    const barStart = firstBar + barIndex * bar;
+    const nextBar = Math.min(secEnd, barStart + bar);
+    const k = Math.max(0, Math.round((f - barStart) / s));
+    const snapped = barStart + k * s;
+    if (snapped <= nextBar) {
+      candidates.push(snapped);
+    } else if (k > 0) {
+      candidates.push(barStart + (k - 1) * s);
+    }
+    candidates.push(barStart);
+    if (Number.isFinite(nextBar)) {
+      candidates.push(nextBar);
+    }
+  }
+
+  let best = Math.max(0, Math.round(f));
+  let bestDist = Infinity;
+  for (const c of candidates) {
+    const d = Math.abs(c - f);
+    if (d < bestDist || (d === bestDist && c > best)) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return Math.max(0, Math.round(best));
+}

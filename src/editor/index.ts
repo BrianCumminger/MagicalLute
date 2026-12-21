@@ -5,6 +5,8 @@ export {
   SongStore,
   computeMovedChannelNotes,
   computeResizedChannelNotes,
+  computeResizedNotesMap,
+  insertSilenceInSong,
   mergeMonophonicNotes,
   type CopiedNote,
   type SongStoreListener,

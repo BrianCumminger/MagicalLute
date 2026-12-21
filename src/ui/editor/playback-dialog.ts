@@ -9,6 +9,10 @@ import {
   type SubdivisionStatus,
   type TempoCandidate,
 } from '../../model/index.ts';
+import {
+  validateLoopEventPlacement,
+  validateTempoEventPlacement,
+} from './event-validation.ts';
 import type { EventChipHit } from './piano-roll-renderer.ts';
 
 export interface SelectionBounds {
@@ -116,6 +120,101 @@ export function createPlaybackDialogController(
     return normalizeBeatUnit(Number.parseInt(beatUnitSelect.value, 10));
   }
 
+  function validateCurrentEvent(): void {
+    frameInput.classList.remove('is-invalid');
+    loopStartInput.classList.remove('is-invalid');
+    loopEndInput.classList.remove('is-invalid');
+    errorEl.hidden = true;
+
+    const song = store.getSnapshot().song;
+    const action = actionSelect.value;
+
+    if (action === 'tempo') {
+      const raw = frameInput.value.trim();
+      if (!/^\d+$/.test(raw)) {
+        frameInput.classList.add('is-invalid');
+        errorEl.textContent = 'Frame must be a non-negative integer.';
+        errorEl.hidden = false;
+        return;
+      }
+      const frame = Number.parseInt(raw, 10);
+      const origFrame = editTarget.mode === 'edit-tempo' ? editTarget.originalFrame : null;
+      const err = validateTempoEventPlacement(song, frame, selectedTempoIndex, origFrame);
+      if (err) {
+        frameInput.classList.add('is-invalid');
+        errorEl.textContent = `Warning: ${err}`;
+        errorEl.hidden = false;
+      }
+      return;
+    }
+
+    if (action === 'loop') {
+      const rawStart = loopStartInput.value.trim();
+      const rawEnd = loopEndInput.value.trim();
+      if (!/^\d+$/.test(rawStart)) {
+        loopStartInput.classList.add('is-invalid');
+        errorEl.textContent = 'Start Frame must be a non-negative integer.';
+        errorEl.hidden = false;
+        return;
+      }
+      if (!/^\d+$/.test(rawEnd)) {
+        loopEndInput.classList.add('is-invalid');
+        errorEl.textContent = 'End Frame must be a positive integer.';
+        errorEl.hidden = false;
+        return;
+      }
+      const startFrame = Number.parseInt(rawStart, 10);
+      const endFrame = Number.parseInt(rawEnd, 10);
+      if (endFrame <= startFrame) {
+        loopEndInput.classList.add('is-invalid');
+        errorEl.textContent = 'End Frame must be greater than Start Frame.';
+        errorEl.hidden = false;
+        return;
+      }
+
+      const repeatCount = Math.max(0, Math.min(7, Number.parseInt(loopCountSelect.value, 10) || 0));
+      const res = validateLoopEventPlacement(
+        song,
+        startFrame,
+        endFrame,
+        repeatCount,
+        editTarget.mode === 'edit-infinite-loop',
+        editTarget.mode === 'edit-finite-loop' ? editTarget.loopId : null,
+      );
+
+      if (res.boundsError) {
+        loopStartInput.classList.add('is-invalid');
+        loopEndInput.classList.add('is-invalid');
+        errorEl.textContent = res.boundsError;
+        errorEl.hidden = false;
+        return;
+      }
+
+      const msgs: string[] = [];
+      if (res.startError) {
+        loopStartInput.classList.add('is-invalid');
+        msgs.push(`Warning (Start): ${res.startError}`);
+      }
+      if (res.endError) {
+        loopEndInput.classList.add('is-invalid');
+        msgs.push(`Warning (End): ${res.endError}`);
+      }
+      if (msgs.length > 0) {
+        errorEl.textContent = msgs.join('\n');
+        errorEl.hidden = false;
+      }
+      return;
+    }
+
+    // Bar Lines Change: visual-only, validate frame >= 0
+    const raw = frameInput.value.trim();
+    if (!/^\d+$/.test(raw)) {
+      frameInput.classList.add('is-invalid');
+      errorEl.textContent = 'Frame must be a non-negative integer.';
+      errorEl.hidden = false;
+    }
+  }
+
   function syncVisibility(): void {
     const action = actionSelect.value;
     const isTempo = action === 'tempo';
@@ -126,7 +225,7 @@ export function createPlaybackDialogController(
     barSection.hidden = !isBar;
     frameWrap.hidden = isLoop;
     dialog.classList.toggle('daw-dialog-tempo', isTempo);
-    errorEl.hidden = true;
+    validateCurrentEvent();
   }
 
   function updateSummaryAndTableStrip(): void {
@@ -228,6 +327,7 @@ export function createPlaybackDialogController(
         selectedBeatFrames = m.beatFrames;
         renderMatches();
         updateSummaryAndTableStrip();
+        validateCurrentEvent();
       });
 
       const previewBtn = document.createElement('button');
@@ -241,6 +341,7 @@ export function createPlaybackDialogController(
         selectedBeatFrames = m.beatFrames;
         renderMatches();
         updateSummaryAndTableStrip();
+        validateCurrentEvent();
         onStopPlaybackForPreview();
         void auditioner.playMetronomePreview(m.beatFrames, Math.max(1, Math.min(8, beatsPerBar)));
       });
@@ -253,6 +354,14 @@ export function createPlaybackDialogController(
   }
 
   // Event listeners
+  frameInput.addEventListener('input', validateCurrentEvent);
+  frameInput.addEventListener('change', validateCurrentEvent);
+  loopStartInput.addEventListener('input', validateCurrentEvent);
+  loopStartInput.addEventListener('change', validateCurrentEvent);
+  loopEndInput.addEventListener('input', validateCurrentEvent);
+  loopEndInput.addEventListener('change', validateCurrentEvent);
+  loopCountSelect.addEventListener('change', validateCurrentEvent);
+
   actionSelect.addEventListener('change', () => {
     syncVisibility();
     if (actionSelect.value === 'tempo') {
@@ -279,6 +388,7 @@ export function createPlaybackDialogController(
       }
     }
     renderMatches();
+    validateCurrentEvent();
   });
 
   tapBtn.addEventListener('click', () => {
@@ -324,6 +434,7 @@ export function createPlaybackDialogController(
         selectedBeatFrames = inTable[0].beatFrames;
       }
       renderMatches();
+      validateCurrentEvent();
     });
   }
 

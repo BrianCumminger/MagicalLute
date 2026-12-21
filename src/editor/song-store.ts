@@ -418,6 +418,16 @@ export class SongStore {
     this.commit(withChannelNotes(this.song, channel, merged), true);
   }
 
+  /**
+   * Resizes one or more notes on `channel` according to `durationById` in a single undoable step,
+   * preserving chronological onsets and FF1 monophony.
+   */
+  resizeNotes(channel: ChannelId, durationById: ReadonlyMap<string, number>): void {
+    const merged = computeResizedNotesMap(this.song.tracks[channel].notes, durationById);
+    if (!merged) return;
+    this.commit(withChannelNotes(this.song, channel, merged), true);
+  }
+
   moveNotes(
     channel: ChannelId,
     ids: ReadonlySet<string>,
@@ -463,6 +473,18 @@ export class SongStore {
       this.commit(cleaned, true);
     }
     return stats;
+  }
+
+  /**
+   * Inserts `deltaFrames` of silence immediately before `atFrame` across all channels,
+   * shifting notes, tempo/envelope/bar events at or after `atFrame` forward by `deltaFrames`
+   * and adjusting loop bounds cleanly in a single undoable step.
+   */
+  insertSilence(atFrame: number, deltaFrames: number): void {
+    const delta = Math.floor(deltaFrames);
+    if (delta <= 0) return;
+    const next = insertSilenceInSong(this.song, atFrame, delta);
+    this.commit(next, true);
   }
 
   undo(): boolean {
@@ -542,6 +564,80 @@ function withChannelNotes(song: Song, channel: ChannelId, notes: readonly SongNo
 }
 
 /**
+ * Pure transform that inserts `deltaFrames` of silence immediately before `atFrame`
+ * across all 3 channels:
+ * - Notes starting at `>= atFrame` shift forward by `+deltaFrames`.
+ * - Any note straddling `atFrame` (`start < atFrame < end`) is trimmed at `atFrame` so the
+ *   inserted region `[atFrame, atFrame + deltaFrames)` is silent.
+ * - Non-zero tempo, envelope, and bar-change events at `>= atFrame` shift forward by `+deltaFrames`
+ *   (frame-0 pinned defaults remain at frame 0).
+ * - Infinite and finite loop bounds shift forward if starting at `>= atFrame`, or expand their
+ *   `endFrame` by `+deltaFrames` if `atFrame` falls inside `(startFrame, endFrame)`.
+ */
+export function insertSilenceInSong(song: Song, atFrame: number, deltaFrames: number): Song {
+  const cut = Math.max(0, Math.floor(atFrame));
+  const delta = Math.max(0, Math.floor(deltaFrames));
+  if (delta === 0) return song;
+
+  const shiftNotes = (notes: readonly SongNote[]): SongNote[] =>
+    notes.map((n) => {
+      if (n.startFrame >= cut) {
+        return { ...n, startFrame: n.startFrame + delta };
+      }
+      if (n.startFrame + n.durationFrames > cut) {
+        return { ...n, durationFrames: cut - n.startFrame };
+      }
+      return n;
+    });
+
+  const shiftEnvEvents = (events: readonly SquareEnvelopeEvent[]): SquareEnvelopeEvent[] =>
+    events
+      .map((ev) => (ev.frame > 0 && ev.frame >= cut ? { ...ev, frame: ev.frame + delta } : ev))
+      .sort((a, b) => a.frame - b.frame);
+
+  const shiftRange = <T extends { readonly startFrame: number; readonly endFrame: number }>(
+    r: T,
+  ): T => {
+    if (r.startFrame >= cut) {
+      return { ...r, startFrame: r.startFrame + delta, endFrame: r.endFrame + delta };
+    }
+    if (r.endFrame > cut) {
+      return { ...r, endFrame: r.endFrame + delta };
+    }
+    return r;
+  };
+
+  const tempoEvents: TempoEvent[] = song.tempoEvents
+    .map((ev) => (ev.frame > 0 && ev.frame >= cut ? { ...ev, frame: ev.frame + delta } : ev))
+    .sort((a, b) => a.frame - b.frame);
+
+  const barEvents: BarChangeEvent[] = song.barEvents
+    .map((ev) => (ev.frame > 0 && ev.frame >= cut ? { ...ev, frame: ev.frame + delta } : ev))
+    .sort((a, b) => a.frame - b.frame);
+
+  return {
+    ...song,
+    barEvents,
+    tempoEvents,
+    loop: song.loop ? shiftRange(song.loop) : null,
+    finiteLoops: song.finiteLoops.map(shiftRange),
+    tracks: {
+      sq1: {
+        notes: shiftNotes(song.tracks.sq1.notes),
+        envelopeEvents: shiftEnvEvents(song.tracks.sq1.envelopeEvents),
+      },
+      sq2: {
+        notes: shiftNotes(song.tracks.sq2.notes),
+        envelopeEvents: shiftEnvEvents(song.tracks.sq2.envelopeEvents),
+      },
+      tri: {
+        notes: shiftNotes(song.tracks.tri.notes),
+      },
+    },
+  };
+}
+
+/**
  * Pure preview/transform for moving `ids` by `(deltaFrames, deltaPitch)` on `channel`,
  * clamping to channel bounds and applying FF1 monophonic overlap rules.
  * Returns null if the clamped delta is (0, 0) or no selected notes exist.
@@ -588,13 +684,38 @@ export function computeResizedChannelNotes(
   id: string,
   newDurationFrames: number,
 ): SongNote[] | null {
-  const dur = Math.max(1, Math.floor(newDurationFrames));
-  const target = notes.find((n) => n.id === id);
-  if (!target || target.durationFrames === dur) return null;
+  return computeResizedNotesMap(notes, new Map([[id, newDurationFrames]]));
+}
 
-  const updated: SongNote = { ...target, durationFrames: dur };
-  const others = notes.filter((n) => n.id !== id);
-  return mergeMonophonicNotes(others, [updated]);
+/**
+ * Pure preview/transform for resizing one or more notes on a channel using `durationById`.
+ * Processes resized notes in chronological order so later selected notes keep their onsets
+ * (trimming earlier lengthened notes instead of being deleted by them). Returns null if unchanged.
+ */
+export function computeResizedNotesMap(
+  notes: readonly SongNote[],
+  durationById: ReadonlyMap<string, number>,
+): SongNote[] | null {
+  if (durationById.size === 0) return null;
+
+  let changed = false;
+  const resized: SongNote[] = [];
+  const stationary: SongNote[] = [];
+
+  for (const n of notes) {
+    const targetDur = durationById.get(n.id);
+    if (targetDur !== undefined) {
+      const dur = Math.max(1, Math.floor(targetDur));
+      if (dur !== n.durationFrames) changed = true;
+      resized.push({ ...n, durationFrames: dur });
+    } else {
+      stationary.push(n);
+    }
+  }
+
+  if (!changed || resized.length === 0) return null;
+  resized.sort((a, b) => a.startFrame - b.startFrame);
+  return mergeMonophonicNotes(stationary, resized);
 }
 
 /**

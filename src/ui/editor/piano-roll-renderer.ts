@@ -16,6 +16,7 @@ export const EVENT_ROW_HEIGHT = 26;
 export const EVENTS_TOTAL_HEIGHT = RULER_HEIGHT + EVENT_ROW_HEIGHT * 3;
 export const KEY_ROW_HEIGHT = 16;
 export const KEYBOARD_WIDTH = 58;
+const FRAME_GRID_MIN_PX = 14;
 
 export const TOTAL_PITCH_ROWS = PIANO_ROLL_PITCH_RANGE.max - PIANO_ROLL_PITCH_RANGE.min + 1;
 export const ROLL_CONTENT_HEIGHT = TOTAL_PITCH_ROWS * KEY_ROW_HEIGHT;
@@ -49,6 +50,8 @@ export interface RenderViewport {
   readonly scrollY: number;
   readonly pxPerFrame: number;
   readonly playheadFrame: number;
+  /** Frame where "Return on Pause" will rewind the playhead, or null when disabled. */
+  readonly returnAnchorFrame: number | null;
   readonly activeChannel: ChannelId;
   readonly selectedNoteIds: ReadonlySet<string>;
   readonly hoveredEraseNoteId: string | null;
@@ -142,6 +145,22 @@ export function renderEventsCanvas(
   // Periodic bar lines & ruler labels across all bar sections (with optional free-time offsets)
   const viewStartFrame = vp.scrollX / vp.pxPerFrame;
   const viewEndFrame = viewStartFrame + width / vp.pxPerFrame;
+
+  // Individual frame tick marks along the bottom edge of the ruler at high zoom (>= 14 px/frame)
+  if (vp.pxPerFrame >= FRAME_GRID_MIN_PX) {
+    const fStart = Math.max(0, Math.floor(viewStartFrame));
+    const fEnd = Math.ceil(viewEndFrame);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+    ctx.beginPath();
+    for (let f = fStart; f <= fEnd; f++) {
+      const fx = Math.round(frameToX(f, vp.scrollX, vp.pxPerFrame)) + 0.5;
+      if (fx < -1 || fx > width + 1) continue;
+      ctx.moveTo(fx, RULER_HEIGHT - 5);
+      ctx.lineTo(fx, RULER_HEIGHT);
+    }
+    ctx.stroke();
+  }
+
   const barMarks = getBarLinesInRange(song.barEvents, viewStartFrame, viewEndFrame);
 
   ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -368,23 +387,39 @@ export function renderEventsCanvas(
     }
   }
 
+  // "Return on Pause" anchor marker (medium gray dashed vertical guide line, shown during playback)
+  if (vp.returnAnchorFrame !== null) {
+    const ax = Math.round(frameToX(vp.returnAnchorFrame, vp.scrollX, vp.pxPerFrame)) + 0.5;
+    if (ax >= -2 && ax <= width + 2) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(160, 170, 190, 0.65)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ax, 0);
+      ctx.lineTo(ax, EVENTS_TOTAL_HEIGHT);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // Playhead triangle + vertical line
   const px = Math.round(frameToX(vp.playheadFrame, vp.scrollX, vp.pxPerFrame)) + 0.5;
-  if (px >= -10 && px <= width + 10) {
-    ctx.strokeStyle = '#ff5768';
-    ctx.lineWidth = 1.5;
+  if (px >= -8 && px <= width + 8) {
+    ctx.fillStyle = '#ff5c6c';
     ctx.beginPath();
-    ctx.moveTo(px, RULER_HEIGHT - 2);
-    ctx.lineTo(px, EVENTS_TOTAL_HEIGHT);
-    ctx.stroke();
-
-    ctx.fillStyle = '#ff5768';
-    ctx.beginPath();
-    ctx.moveTo(px - 6, 3);
-    ctx.lineTo(px + 6, 3);
-    ctx.lineTo(px, RULER_HEIGHT - 3);
+    ctx.moveTo(px - 5, 0);
+    ctx.lineTo(px + 5, 0);
+    ctx.lineTo(px, 9);
     ctx.closePath();
     ctx.fill();
+
+    ctx.strokeStyle = '#ff5c6c';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 8);
+    ctx.lineTo(px, EVENTS_TOTAL_HEIGHT);
+    ctx.stroke();
     ctx.lineWidth = 1;
   }
 
@@ -589,9 +624,24 @@ export function renderPianoRollCanvas(
     ctx.fillRect(fx0, 0, Math.max(0, fx1 - fx0), height);
   }
 
-  // 3. Periodic bar lines & configurable even beat subdivisions across all bar sections
+  // 3. Individual frame boundaries (at high zoom >= 14 px/frame) + bar lines & beat subdivisions
   const viewStartFrame = vp.scrollX / vp.pxPerFrame;
   const viewEndFrame = viewStartFrame + width / vp.pxPerFrame;
+
+  if (vp.pxPerFrame >= FRAME_GRID_MIN_PX) {
+    const fStart = Math.max(0, Math.floor(viewStartFrame));
+    const fEnd = Math.ceil(viewEndFrame);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+    ctx.beginPath();
+    for (let f = fStart; f <= fEnd; f++) {
+      const fx = Math.round(frameToX(f, vp.scrollX, vp.pxPerFrame)) + 0.5;
+      if (fx < -1 || fx > width + 1) continue;
+      ctx.moveTo(fx, 0);
+      ctx.lineTo(fx, height);
+    }
+    ctx.stroke();
+  }
+
   const barMarks = getBarLinesInRange(song.barEvents, viewStartFrame, viewEndFrame);
 
   for (const mark of barMarks) {
@@ -629,7 +679,10 @@ export function renderPianoRollCanvas(
     const beatDivs = Math.max(1, mark.subdivisions);
     const beatStepFrames = mark.barFrames / beatDivs;
     if (beatDivs > 1 && beatStepFrames * vp.pxPerFrame >= 12) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle =
+        vp.pxPerFrame >= FRAME_GRID_MIN_PX
+          ? 'rgba(255, 255, 255, 0.09)'
+          : 'rgba(255, 255, 255, 0.06)';
       for (let b = 1; b < beatDivs; b++) {
         const subFrame = mark.frame + beatStepFrames * b;
         if (subFrame >= mark.sectionEndFrame) break;
@@ -736,10 +789,25 @@ export function renderPianoRollCanvas(
     ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
   }
 
-  // 7. Vertical playhead line
+  // 7. "Return on Pause" vertical anchor line + live vertical playhead line
+  if (vp.returnAnchorFrame !== null) {
+    const ax = Math.round(frameToX(vp.returnAnchorFrame, vp.scrollX, vp.pxPerFrame)) + 0.5;
+    if (ax >= -2 && ax <= width + 2) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(160, 170, 190, 0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ax, 0);
+      ctx.lineTo(ax, height);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   const px = Math.round(frameToX(vp.playheadFrame, vp.scrollX, vp.pxPerFrame)) + 0.5;
   if (px >= -2 && px <= width + 2) {
-    ctx.strokeStyle = '#ff5768';
+    ctx.strokeStyle = '#ff5c6c';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(px, 0);

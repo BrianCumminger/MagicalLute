@@ -7,6 +7,7 @@ import {
   getEnvelopeAtFrame,
   sampleEnvelopeVolume,
 } from './envelope-preview.ts';
+import { validateEnvelopeFramePlacement } from './event-validation.ts';
 
 export interface OpenEnvelopeDialogOptions {
   readonly channel: SquareChannelId;
@@ -51,6 +52,7 @@ export function createEnvelopeDialogController(
   const speedSlider = dialog.querySelector<HTMLInputElement>('[data-env-speed-slider]')!;
   const speedReadout = dialog.querySelector<HTMLElement>('[data-env-speed-readout]')!;
   const auditionBtn = dialog.querySelector<HTMLButtonElement>('[data-env-audition]')!;
+  const warningEl = dialog.querySelector<HTMLElement>('[data-env-warning]')!;
   const deleteBtn = dialog.querySelector<HTMLButtonElement>('[data-env-delete]')!;
   const cancelBtn = dialog.querySelector<HTMLButtonElement>('[data-env-cancel]')!;
 
@@ -59,6 +61,36 @@ export function createEnvelopeDialogController(
   let selectedSpeed = 8; // FF1 index 0 (fastest) .. 15 (slowest/hold)
   let existingEdit: OpenEnvelopeDialogOptions['existing'] = null;
   let sliderPreviewTimer: number | null = null;
+
+  function validateCurrentFrame(): void {
+    frameInput.classList.remove('is-invalid');
+    warningEl.hidden = true;
+
+    const raw = frameInput.value.trim();
+    if (!/^\d+$/.test(raw)) {
+      frameInput.classList.add('is-invalid');
+      warningEl.textContent = 'Frame must be a non-negative integer.';
+      warningEl.hidden = false;
+      return;
+    }
+    const frame = Number.parseInt(raw, 10);
+
+    if (!applyPatternCheck.checked && !applySpeedCheck.checked) {
+      return;
+    }
+
+    const err = validateEnvelopeFramePlacement(
+      store.getSnapshot().song,
+      activeChannel,
+      frame,
+      existingEdit ? existingEdit.frame : null,
+    );
+    if (err) {
+      frameInput.classList.add('is-invalid');
+      warningEl.textContent = `Warning: ${err}`;
+      warningEl.hidden = false;
+    }
+  }
 
   // Build the 16 clickable visual envelope pattern cards ($E0-$EF) once.
   const patternCards: HTMLButtonElement[] = [];
@@ -84,6 +116,7 @@ export function createEnvelopeDialogController(
       selectedPattern = p;
       applyPatternCheck.checked = true;
       syncSelectionUi();
+      validateCurrentFrame();
       triggerAudioPreview();
     });
 
@@ -109,10 +142,16 @@ export function createEnvelopeDialogController(
     drawLargeEnvelopePreview(previewCanvas, activeChannel, selectedPattern, selectedSpeed);
   }
 
+  frameInput.addEventListener('input', validateCurrentFrame);
+  frameInput.addEventListener('change', validateCurrentFrame);
+  applyPatternCheck.addEventListener('change', validateCurrentFrame);
+  applySpeedCheck.addEventListener('change', validateCurrentFrame);
+
   speedSlider.addEventListener('input', () => {
     selectedSpeed = 15 - Number(speedSlider.value);
     applySpeedCheck.checked = true;
     syncSelectionUi();
+    validateCurrentFrame();
 
     if (sliderPreviewTimer !== null) {
       window.clearTimeout(sliderPreviewTimer);
@@ -199,6 +238,7 @@ export function createEnvelopeDialogController(
       }
 
       syncSelectionUi();
+      validateCurrentFrame();
       dialog.showModal();
     },
 

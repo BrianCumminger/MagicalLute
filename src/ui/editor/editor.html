@@ -36,11 +36,19 @@
               Remove Redundant Data
             </button>
             <button type="button" class="btn btn-ghost dropdown-item" role="menuitem"
+              data-utility-action="insert-silence">
+              Insert Silence&hellip;
+            </button>
+            <button type="button" class="btn btn-ghost dropdown-item" role="menuitem"
               data-utility-action="write-ff1-rom">
               Write to FF1 ROM&hellip;
             </button>
           </div>
         </div>
+        <button type="button" class="btn btn-sm btn-help" data-action="open-help" title="About &amp; Keyboard Shortcuts"
+          aria-label="About and Keyboard Shortcuts">
+          ?
+        </button>
       </div>
 
       <div class="daw-group daw-group-right">
@@ -149,7 +157,8 @@
           <span>Length</span>
           <input type="number" min="4" max="1024" step="1" value="64" class="ui-field field-xs" data-bar-frames />
         </label>
-        <label class="inline-field" title="Free-time / pickup offset in frames before regular bars begin in this section">
+        <label class="inline-field"
+          title="Free-time / pickup offset in frames before regular bars begin in this section">
           <span>Offset</span>
           <input type="number" min="0" max="1024" step="1" value="0" class="ui-field field-xs" data-bar-offset-frames />
         </label>
@@ -272,7 +281,7 @@
         <label class="inline-field" title="Horizontal zoom (or Ctrl + Mouse Wheel)">
           <span>Zoom</span>
           <button type="button" class="btn btn-xs" data-zoom-step="-1">&minus;</button>
-          <input type="range" min="0.45" max="14" step="0.05" value="4.5" class="zoom-slider" data-zoom-slider />
+          <input type="range" min="0.45" max="32" step="0.05" value="4.5" class="zoom-slider" data-zoom-slider />
           <button type="button" class="btn btn-xs" data-zoom-step="1">+</button>
         </label>
       </div>
@@ -403,7 +412,8 @@
           <div class="dialog-row">
             <label class="dialog-field">
               <span>Bar Length (frames)</span>
-              <input type="number" min="4" max="1024" step="1" value="64" class="ui-field field-sm" data-pb-bar-length />
+              <input type="number" min="4" max="1024" step="1" value="64" class="ui-field field-sm"
+                data-pb-bar-length />
             </label>
             <label class="dialog-field">
               <span>Free-Time Offset (frames)</span>
@@ -425,8 +435,6 @@
             </div>
           </div>
         </div>
-
-        <div class="ui-surface ui-surface-inset status-box is-error" data-pb-error hidden></div>
       </div>
 
       <div class="dialog-actions">
@@ -436,6 +444,7 @@
         <button type="submit" class="btn btn-sm btn-primary">Save</button>
       </div>
     </form>
+    <div class="ui-surface status-box is-error dialog-warning-pane" data-pb-error hidden></div>
   </dialog>
 
   <!-- Modal 2: Dedicated Sq1 / Sq2 Envelope Event Editor (Visual + Audio Preview) -->
@@ -488,6 +497,7 @@
         <button type="submit" class="btn btn-sm btn-primary">Save</button>
       </div>
     </form>
+    <div class="ui-surface status-box is-error dialog-warning-pane" data-env-warning hidden></div>
   </dialog>
 
   <!-- Modal 3: Import Raw FF1 Hex into Piano Roll -->
@@ -628,5 +638,172 @@
         </button>
       </div>
     </div>
+  </dialog>
+
+  <!-- Modal 6: About & Keyboard Shortcuts -->
+  <dialog class="ui-surface daw-dialog daw-dialog-help" data-help-dialog>
+    <div class="dialog-form">
+      <h3>About &amp; Keyboard Shortcuts</h3>
+      <div class="dialog-body">
+        <div class="ui-surface ui-surface-inset help-about" data-help-about></div>
+
+        <div class="shortcut-grid">
+          <div class="shortcut-group">
+            <h4>Playback &amp; Navigation</h4>
+            <dl class="shortcut-list">
+              <div>
+                <dt><kbd>Space</kbd></dt>
+                <dd>Play / Pause</dd>
+              </div>
+              <div>
+                <dt><kbd>&larr;</kbd> / <kbd>&rarr;</kbd></dt>
+                <dd>Move playhead by 1 frame</dd>
+              </div>
+              <div>
+                <dt><kbd>Shift</kbd>+<kbd>&larr;</kbd> / <kbd>&rarr;</kbd></dt>
+                <dd>Move playhead by selected note length</dd>
+              </div>
+              <div>
+                <dt><kbd>Ctrl</kbd>+<kbd>&larr;</kbd> / <kbd>&rarr;</kbd></dt>
+                <dd>Jump to previous / next bar line</dd>
+              </div>
+              <div>
+                <dt><kbd>Home</kbd> / <kbd>End</kbd></dt>
+                <dd>Seek to beginning / end of song</dd>
+              </div>
+              <div>
+                <dt><kbd>Alt</kbd>+Click ruler</dt>
+                <dd>Seek without bar-line snapping</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="shortcut-group">
+            <h4>Tools &amp; Note Editing</h4>
+            <dl class="shortcut-list">
+              <div>
+                <dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt>
+                <dd>Insert / Select / Erase tool</dd>
+              </div>
+              <div>
+                <dt><kbd>-</kbd>, <kbd>[</kbd> / <kbd>+</kbd>, <kbd>]</kbd></dt>
+                <dd>Shorter / longer valid note length</dd>
+              </div>
+              <div>
+                <dt>Click + Drag</dt>
+                <dd>Insert note, slide pitch &amp; length</dd>
+              </div>
+              <div>
+                <dt>Right-Click</dt>
+                <dd>Delete note immediately</dd>
+              </div>
+              <div>
+                <dt><kbd>Alt</kbd>+Drag</dt>
+                <dd>Snap to smallest tempo step</dd>
+              </div>
+              <div>
+                <dt><kbd>Esc</kbd></dt>
+                <dd>Cancel active drag or selection</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="shortcut-group">
+            <h4>Selection, Clipboard &amp; History</h4>
+            <dl class="shortcut-list">
+              <div>
+                <dt><kbd>Shift</kbd>+Drag</dt>
+                <dd>Box-select notes (in Insert tool)</dd>
+              </div>
+              <div>
+                <dt><kbd>Shift</kbd>+Click</dt>
+                <dd>Toggle note in selection (Select tool)</dd>
+              </div>
+              <div>
+                <dt>Drag right edge</dt>
+                <dd>Resize single or multiple selected notes</dd>
+              </div>
+              <div>
+                <dt><kbd>Del</kbd> / <kbd>Backspace</kbd></dt>
+                <dd>Delete selected notes</dd>
+              </div>
+              <div>
+                <dt><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>V</kbd></dt>
+                <dd>Copy selection / Paste at playhead</dd>
+              </div>
+              <div>
+                <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></dt>
+                <dd>Undo / Redo (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>)</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="shortcut-group">
+            <h4>View &amp; Song Events</h4>
+            <dl class="shortcut-list">
+              <div>
+                <dt>Click</dt>
+                <dd>Insert or edit event</dd>
+              </div>
+              <div>
+                <dt><kbd>Shift</kbd>+Click lane</dt>
+                <dd>Force insert event</dd>
+              </div>
+              <div>
+                <dt>Wheel</dt>
+                <dd>Scroll vertically</dd>
+              </div>
+              <div>
+                <dt><kbd>Shift</kbd>+Wheel</dt>
+                <dd>Scroll horizontally</dd>
+              </div>
+              <div>
+                <dt><kbd>Ctrl</kbd>+Wheel</dt>
+                <dd>Zoom around cursor</dd>
+              </div>
+              <div>
+                <dt>Middle-Click Drag</dt>
+                <dd>Pan piano roll in any direction</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+
+      <div class="dialog-actions">
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm btn-primary" data-help-close>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal 7: Insert Silence Before Playhead -->
+  <dialog class="ui-surface daw-dialog" data-insert-silence-dialog>
+    <form method="dialog" class="dialog-form" data-ins-sil-form>
+      <h3>Insert Silence</h3>
+      <p class="panel-desc" data-ins-sil-desc></p>
+      <div class="dialog-body">
+        <div class="dialog-row">
+          <label class="dialog-field">
+            <span>Duration</span>
+            <input type="number" min="1" step="1" value="1" class="ui-field field-sm" data-ins-sil-amount />
+          </label>
+          <label class="dialog-field">
+            <span>Units</span>
+            <select class="ui-field field-select" data-ins-sil-unit>
+              <option value="bars" selected>Bars</option>
+              <option value="frames">Frames</option>
+            </select>
+          </label>
+        </div>
+        <div class="tempo-summary" data-ins-sil-summary></div>
+      </div>
+      <div class="dialog-actions">
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm" data-ins-sil-cancel>Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary" data-ins-sil-submit>Insert</button>
+      </div>
+    </form>
+    <div class="ui-surface status-box is-error dialog-warning-pane" data-ins-sil-warning hidden></div>
   </dialog>
 </div>
