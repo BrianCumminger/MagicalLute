@@ -189,17 +189,18 @@ export function createEnvelopeDialogController(
     e.preventDefault();
     const frame = Math.max(0, Number.parseInt(frameInput.value, 10) || 0);
 
-    // If editing an existing chip and moving it to another frame, remove the old one first.
-    if (existingEdit && existingEdit.frame > 0 && existingEdit.frame !== frame) {
-      store.removeEnvelopeEvent(activeChannel, existingEdit.frame, existingEdit.kind);
-    }
-
-    if (applyPatternCheck.checked) {
-      store.setEnvelopeEvent(activeChannel, frame, 'pattern', selectedPattern);
-    }
-    if (applySpeedCheck.checked) {
-      store.setEnvelopeEvent(activeChannel, frame, 'speed', selectedSpeed);
-    }
+    // Group remove + set(s) into a single atomic Undo step so Undo moves the event back cleanly.
+    store.batch(() => {
+      if (existingEdit && existingEdit.frame > 0 && existingEdit.frame !== frame) {
+        store.removeEnvelopeEvent(activeChannel, existingEdit.frame, existingEdit.kind);
+      }
+      if (applyPatternCheck.checked) {
+        store.setEnvelopeEvent(activeChannel, frame, 'pattern', selectedPattern);
+      }
+      if (applySpeedCheck.checked) {
+        store.setEnvelopeEvent(activeChannel, frame, 'speed', selectedSpeed);
+      }
+    });
 
     dialog.close();
   });

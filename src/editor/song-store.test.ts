@@ -366,4 +366,43 @@ describe('SongStore', () => {
     expect(store.undo()).toBe(true);
     expect(store.getSnapshot().song.tracks.sq1.notes[0].startFrame).toBe(0);
   });
+
+  it('groups batched remove+set event moves into a single undo step so Undo moves the event back', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Atomic Event Move'),
+      persistToStorage: false,
+    });
+    store.setEnvelopeEvent('sq1', 16, 'speed', 4);
+    store.setTempoEvent(32, 2);
+
+    // Move envelope speed from frame 16 to frame 24 atomically
+    store.batch(() => {
+      store.removeEnvelopeEvent('sq1', 16, 'speed');
+      store.setEnvelopeEvent('sq1', 24, 'speed', 4);
+    });
+    expect(
+      store.getSnapshot().song.tracks.sq1.envelopeEvents.filter((e) => e.kind === 'speed'),
+    ).toEqual([
+      { frame: 0, kind: 'speed', value: 8 },
+      { frame: 24, kind: 'speed', value: 4 },
+    ]);
+
+    // Single Undo moves the event straight back to frame 16 (not deleted!)
+    expect(store.undo()).toBe(true);
+    expect(
+      store.getSnapshot().song.tracks.sq1.envelopeEvents.filter((e) => e.kind === 'speed'),
+    ).toEqual([
+      { frame: 0, kind: 'speed', value: 8 },
+      { frame: 16, kind: 'speed', value: 4 },
+    ]);
+
+    // Move tempo from frame 32 to frame 48 atomically, then verify single Undo restores frame 32
+    store.batch(() => {
+      store.removeTempoEvent(32);
+      store.setTempoEvent(48, 2);
+    });
+    expect(store.getSnapshot().song.tempoEvents.map((e) => e.frame)).toEqual([0, 48]);
+    expect(store.undo()).toBe(true);
+    expect(store.getSnapshot().song.tempoEvents.map((e) => e.frame)).toEqual([0, 32]);
+  });
 });

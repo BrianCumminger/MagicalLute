@@ -4,6 +4,7 @@ import endIconSvg from '../../assets/icons/end.svg?raw';
 import eraseIconSvg from '../../assets/icons/erase.svg?raw';
 import insertIconSvg from '../../assets/icons/insert.svg?raw';
 import nextIconSvg from '../../assets/icons/next.svg?raw';
+import lelandLicenseText from '../../assets/icons/notes/LICENSE-LELAND.txt?raw';
 import pasteIconSvg from '../../assets/icons/paste.svg?raw';
 import playIconSvg from '../../assets/icons/play.svg?raw';
 import previousIconSvg from '../../assets/icons/previous.svg?raw';
@@ -73,6 +74,7 @@ import { mountTemplate } from '../template.ts';
 import aboutHtml from './about.html?raw';
 import templateHtml from './editor.html?raw';
 import { createEnvelopeDialogController } from './envelope-dialog.ts';
+import licensesHtml from './licenses.html?raw';
 import { mountNoteValueIcon } from './note-icons.ts';
 import { createPlaybackDialogController } from './playback-dialog.ts';
 import {
@@ -358,8 +360,19 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   // About & Keyboard Shortcuts Dialog
   const helpDialog = container.querySelector<HTMLDialogElement>('[data-help-dialog]')!;
   const helpAboutEl = helpDialog.querySelector<HTMLElement>('[data-help-about]')!;
+  const openLicensesBtn = helpDialog.querySelector<HTMLButtonElement>('[data-action="open-licenses"]')!;
   const helpCloseBtn = helpDialog.querySelector<HTMLButtonElement>('[data-help-close]')!;
   mountTemplate(helpAboutEl, aboutHtml);
+
+  // Third-Party Asset Licences Dialog
+  const licensesDialog = container.querySelector<HTMLDialogElement>('[data-licenses-dialog]')!;
+  const licensesBodyEl = licensesDialog.querySelector<HTMLElement>('[data-licenses-body]')!;
+  const licensesCloseBtn = licensesDialog.querySelector<HTMLButtonElement>('[data-licenses-close]')!;
+  mountTemplate(licensesBodyEl, licensesHtml);
+  const lelandLicenseEl = licensesBodyEl.querySelector<HTMLElement>('[data-leland-license-text]');
+  if (lelandLicenseEl) {
+    lelandLicenseEl.textContent = lelandLicenseText.trim();
+  }
 
   // Insert Silence Dialog
   const insertSilenceDialog = container.querySelector<HTMLDialogElement>('[data-insert-silence-dialog]')!;
@@ -484,6 +497,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       exportDialog.open ||
       romDialog.open ||
       helpDialog.open ||
+      licensesDialog.open ||
       insertSilenceDialog.open
     );
   }
@@ -1281,6 +1295,12 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   });
 
   helpCloseBtn.addEventListener('click', () => helpDialog.close());
+
+  openLicensesBtn.addEventListener('click', () => {
+    licensesDialog.showModal();
+  });
+
+  licensesCloseBtn.addEventListener('click', () => licensesDialog.close());
 
   function refreshRomDialog(): void {
     if (cachedBaseRom) {

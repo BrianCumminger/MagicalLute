@@ -466,21 +466,23 @@ export function createPlaybackDialogController(
 
     if (actionSelect.value === 'tempo') {
       const frame = Math.max(0, Number.parseInt(frameInput.value, 10) || 0);
-      if (
-        editTarget.mode === 'edit-tempo' &&
-        editTarget.originalFrame > 0 &&
-        editTarget.originalFrame !== frame
-      ) {
-        store.removeTempoEvent(editTarget.originalFrame);
-      }
-      store.setTempoEvent(frame, selectedTempoIndex);
-      if (syncBarCheck.checked) {
-        const beatsPerBar = getBeatsPerBar();
-        const beatUnit = getBeatUnit();
-        const existingBar = store.getSnapshot().song.barEvents.find((ev) => ev.frame === frame);
-        const offsetFrames = existingBar ? existingBar.offsetFrames : 0;
-        store.setBarEvent(frame, selectedBeatFrames * beatsPerBar, offsetFrames, beatsPerBar, beatUnit);
-      }
+      store.batch(() => {
+        if (
+          editTarget.mode === 'edit-tempo' &&
+          editTarget.originalFrame > 0 &&
+          editTarget.originalFrame !== frame
+        ) {
+          store.removeTempoEvent(editTarget.originalFrame);
+        }
+        store.setTempoEvent(frame, selectedTempoIndex);
+        if (syncBarCheck.checked) {
+          const beatsPerBar = getBeatsPerBar();
+          const beatUnit = getBeatUnit();
+          const existingBar = store.getSnapshot().song.barEvents.find((ev) => ev.frame === frame);
+          const offsetFrames = existingBar ? existingBar.offsetFrames : 0;
+          store.setBarEvent(frame, selectedBeatFrames * beatsPerBar, offsetFrames, beatsPerBar, beatUnit);
+        }
+      });
       dialog.close();
       return;
     }
@@ -491,20 +493,22 @@ export function createPlaybackDialogController(
       const barOffset = Number.parseInt(barOffsetInput.value, 10);
       const barSubdivisions = Number.parseInt(barSubdivisionsInput.value, 10);
       const barBeatUnit = normalizeBeatUnit(Number.parseInt(barBeatUnitSelect.value, 10));
-      if (
-        editTarget.mode === 'edit-bar' &&
-        editTarget.originalFrame > 0 &&
-        editTarget.originalFrame !== frame
-      ) {
-        store.removeBarEvent(editTarget.originalFrame);
-      }
-      store.setBarEvent(
-        frame,
-        Number.isFinite(barLength) ? barLength : 64,
-        Number.isFinite(barOffset) ? barOffset : 0,
-        Number.isFinite(barSubdivisions) ? barSubdivisions : 4,
-        barBeatUnit,
-      );
+      store.batch(() => {
+        if (
+          editTarget.mode === 'edit-bar' &&
+          editTarget.originalFrame > 0 &&
+          editTarget.originalFrame !== frame
+        ) {
+          store.removeBarEvent(editTarget.originalFrame);
+        }
+        store.setBarEvent(
+          frame,
+          Number.isFinite(barLength) ? barLength : 64,
+          Number.isFinite(barOffset) ? barOffset : 0,
+          Number.isFinite(barSubdivisions) ? barSubdivisions : 4,
+          barBeatUnit,
+        );
+      });
       dialog.close();
       return;
     }
@@ -520,22 +524,29 @@ export function createPlaybackDialogController(
     const repeatCount = Math.max(0, Math.min(7, Number.parseInt(loopCountSelect.value, 10) || 0));
 
     let err: string | null = null;
-
-    if (repeatCount === 0) {
-      if (editTarget.mode === 'edit-finite-loop') {
-        store.removeFiniteLoop(editTarget.loopId);
-      }
-      err = store.setLoop({ startFrame, endFrame });
-    } else {
-      if (editTarget.mode === 'edit-infinite-loop') {
-        store.setLoop(null);
-      }
-      err = store.upsertFiniteLoop({
-        id: editTarget.mode === 'edit-finite-loop' ? editTarget.loopId : undefined,
-        startFrame,
-        endFrame,
-        repeatCount,
+    try {
+      store.batch(() => {
+        if (repeatCount === 0) {
+          if (editTarget.mode === 'edit-finite-loop') {
+            store.removeFiniteLoop(editTarget.loopId);
+          }
+          const e2 = store.setLoop({ startFrame, endFrame });
+          if (e2) throw new Error(e2);
+        } else {
+          if (editTarget.mode === 'edit-infinite-loop') {
+            store.setLoop(null);
+          }
+          const e2 = store.upsertFiniteLoop({
+            id: editTarget.mode === 'edit-finite-loop' ? editTarget.loopId : undefined,
+            startFrame,
+            endFrame,
+            repeatCount,
+          });
+          if (e2) throw new Error(e2);
+        }
       });
+    } catch (caught) {
+      err = caught instanceof Error ? caught.message : String(caught);
     }
 
     if (err) {

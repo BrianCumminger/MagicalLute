@@ -1296,3 +1296,80 @@ code {
   border: 1px solid var(--border-control);
   color: #e6ecfa;
 }
+
+.daw-dialog-licenses {
+  width: min(640px, 94vw);
+}
+
+.license-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.license-card {
+  padding: 0.65rem 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.license-card p {
+  margin: 0;
+}
+
+.license-card a {
+  color: #8ab4ff;
+  text-decoration: none;
+}
+
+.license-card a:hover {
+  text-decoration: underline;
+}
+
+.license-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--text-primary);
+}
+
+.license-badge {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  padding: 0.1rem 0.38rem;
+  background: var(--bg-control);
+  border: 1px solid var(--border-control);
+  color: #cfe0ff;
+}
+
+.license-details {
+  margin-top: 0.15rem;
+}
+
+.license-details summary {
+  cursor: pointer;
+  color: #8ab4ff;
+  font-size: 0.78rem;
+  user-select: none;
+}
+
+.license-pre {
+  margin: 0.45rem 0 0;
+  padding: 0.55rem 0.65rem;
+  max-height: 200px;
+  overflow: auto;
+  background: var(--bg-page);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+}

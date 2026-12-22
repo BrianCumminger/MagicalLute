@@ -76,6 +76,10 @@ export class SongStore {
   private readonly undoStack: Song[] = [];
   private readonly redoStack: Song[] = [];
   private readonly listeners = new Set<SongStoreListener>();
+  private batchDepth = 0;
+  private batchStartSong: Song | null = null;
+  private batchRecordUndo = false;
+  private batchNeedsRecompile = false;
 
   private readonly storageKey: string;
   private readonly storage?: StorageLike;
@@ -487,6 +491,47 @@ export class SongStore {
     this.commit(next, true);
   }
 
+  /**
+   * Executes multiple store mutations as a single atomic Undo step,
+   * recompiling, persisting, and notifying listeners once at the end.
+   * If `fn` throws, reverts the song to its pre-batch state.
+   */
+  batch<T>(fn: () => T): T {
+    const isOuter = this.batchDepth === 0;
+    if (isOuter) {
+      this.batchStartSong = this.song;
+      this.batchRecordUndo = false;
+      this.batchNeedsRecompile = false;
+    }
+    this.batchDepth++;
+    try {
+      const result = fn();
+      this.batchDepth--;
+      if (isOuter) {
+        const before = this.batchStartSong!;
+        this.batchStartSong = null;
+        if (this.song !== before) {
+          if (this.batchRecordUndo) {
+            this.undoStack.push(before);
+            if (this.undoStack.length > MAX_UNDO_HISTORY) {
+              this.undoStack.shift();
+            }
+            this.redoStack.length = 0;
+          }
+          this.afterMutation(this.batchNeedsRecompile);
+        }
+      }
+      return result;
+    } catch (err) {
+      this.batchDepth--;
+      if (isOuter && this.batchStartSong !== null) {
+        this.song = this.batchStartSong;
+        this.batchStartSong = null;
+      }
+      throw err;
+    }
+  }
+
   undo(): boolean {
     const prev = this.undoStack.pop();
     if (!prev) return false;
@@ -506,6 +551,12 @@ export class SongStore {
   }
 
   private commit(nextSong: Song, recordUndo: boolean, needsRecompile = true): void {
+    if (this.batchDepth > 0) {
+      this.song = nextSong;
+      if (recordUndo) this.batchRecordUndo = true;
+      if (needsRecompile) this.batchNeedsRecompile = true;
+      return;
+    }
     if (recordUndo) {
       this.undoStack.push(this.song);
       if (this.undoStack.length > MAX_UNDO_HISTORY) {

@@ -694,10 +694,6 @@
                 <dd>Insert note, slide pitch &amp; length</dd>
               </div>
               <div>
-                <dt>Right-Click</dt>
-                <dd>Delete note immediately</dd>
-              </div>
-              <div>
                 <dt><kbd>Alt</kbd>+Drag</dt>
                 <dd>Snap to smallest tempo step</dd>
               </div>
@@ -720,10 +716,6 @@
                 <dd>Toggle note in selection (Select tool)</dd>
               </div>
               <div>
-                <dt>Drag right edge</dt>
-                <dd>Resize single or multiple selected notes</dd>
-              </div>
-              <div>
                 <dt><kbd>Del</kbd> / <kbd>Backspace</kbd></dt>
                 <dd>Delete selected notes</dd>
               </div>
@@ -742,16 +734,8 @@
             <h4>View &amp; Song Events</h4>
             <dl class="shortcut-list">
               <div>
-                <dt>Click</dt>
-                <dd>Insert or edit event</dd>
-              </div>
-              <div>
                 <dt><kbd>Shift</kbd>+Click lane</dt>
                 <dd>Force insert event</dd>
-              </div>
-              <div>
-                <dt>Wheel</dt>
-                <dd>Scroll vertically</dd>
               </div>
               <div>
                 <dt><kbd>Shift</kbd>+Wheel</dt>
@@ -761,10 +745,6 @@
                 <dt><kbd>Ctrl</kbd>+Wheel</dt>
                 <dd>Zoom around cursor</dd>
               </div>
-              <div>
-                <dt>Middle-Click Drag</dt>
-                <dd>Pan piano roll in any direction</dd>
-              </div>
             </dl>
           </div>
         </div>
@@ -772,6 +752,7 @@
 
       <div class="dialog-actions">
         <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm" data-action="open-licenses">Licences</button>
         <button type="button" class="btn btn-sm btn-primary" data-help-close>Close</button>
       </div>
     </div>
@@ -805,5 +786,17 @@
       </div>
     </form>
     <div class="ui-surface status-box is-error dialog-warning-pane" data-ins-sil-warning hidden></div>
+  </dialog>
+
+  <!-- Modal 8: Third-Party Asset Licences -->
+  <dialog class="ui-surface daw-dialog daw-dialog-licenses" data-licenses-dialog>
+    <div class="dialog-form">
+      <h3>Third-Party Asset Licences</h3>
+      <div class="dialog-body" data-licenses-body></div>
+      <div class="dialog-actions">
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm btn-primary" data-licenses-close>Close</button>
+      </div>
+    </div>
   </dialog>
 </div>
