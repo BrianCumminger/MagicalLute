@@ -95,10 +95,10 @@ import {
   type SelectionMarquee,
 } from './piano-roll-renderer.ts';
 
-const RETURN_ON_PAUSE_STORAGE_KEY = 'ff1-music-editor:return-on-pause';
-const EVENTS_DRAWER_STORAGE_KEY = 'ff1-music-editor:events-drawer-expanded';
-const LENGTH_MODE_STORAGE_KEY = 'ff1-music-editor:length-display-mode';
-const VOLUME_STORAGE_KEY = 'ff1-music-editor:master-volume';
+const RETURN_ON_PAUSE_STORAGE_KEY = 'magicallute:return-on-pause';
+const EVENTS_DRAWER_STORAGE_KEY = 'magicallute:events-drawer-expanded';
+const LENGTH_MODE_STORAGE_KEY = 'magicallute:length-display-mode';
+const VOLUME_STORAGE_KEY = 'magicallute:master-volume';
 
 type EditorTool = 'insert' | 'select' | 'erase';
 type LengthDisplayMode = 'frames' | 'relative';

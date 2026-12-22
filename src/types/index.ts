@@ -1,5 +1,5 @@
 /**
- * Shared narrow interfaces decoupling the FF1 Music Editor's core modules:
+ * Shared narrow interfaces decoupling MagicalLute's core modules:
  *   UI <-> Transport <-> FF1 Engine <-> Memory
  *                     \-> 2A03 APU Synth
  */

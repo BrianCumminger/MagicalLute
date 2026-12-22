@@ -13,7 +13,7 @@ export const FF1_SCORE_DATA_CPU_BASE = 0x8100;
 /** MiniGame_ShufflePuzzle begins at $9DA0 (0x35DB0 with header), leaving 0x1CA0 = 7,328 bytes. */
 export const FF1_SCORE_DATA_MAX_BYTES = 0x9da0 - FF1_SCORE_DATA_CPU_BASE; // 7,328 bytes
 
-export const DEFAULT_ROM_STORAGE_KEY = 'ff1-music-editor:ff1-base-rom';
+export const DEFAULT_ROM_STORAGE_KEY = 'magicallute:ff1-base-rom';
 
 export class RomPatchError extends Error {
   constructor(message: string) {

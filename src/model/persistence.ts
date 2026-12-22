@@ -15,7 +15,7 @@ import {
   type TempoEvent,
 } from './song-types.ts';
 
-export const DEFAULT_STORAGE_KEY = 'ff1-music-editor:current-song';
+export const DEFAULT_STORAGE_KEY = 'magicallute:current-song';
 
 export interface StorageLike {
   getItem(key: string): string | null;
