@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptySong, type StorageLike } from '../model/index.ts';
-import { SongStore, computeMovedChannelNotes } from './index.ts';
+import { SongStore, computeMovedChannelNotes, createDemoSong } from './index.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -404,5 +404,18 @@ describe('SongStore', () => {
     expect(store.getSnapshot().song.tempoEvents.map((e) => e.frame)).toEqual([0, 48]);
     expect(store.undo()).toBe(true);
     expect(store.getSnapshot().song.tempoEvents.map((e) => e.frame)).toEqual([0, 32]);
+  });
+
+  it('loads and compiles the built-in demo song cleanly', () => {
+    const demo = createDemoSong();
+    const store = new SongStore({
+      initialSong: demo,
+      persistToStorage: false,
+    });
+    const snap = store.getSnapshot();
+    expect(snap.song.title).toBe('FF2Battle');
+    expect(snap.compileError).toBeNull();
+    expect(snap.compiled).not.toBeNull();
+    expect(snap.compiled!.totalFrames).toBeGreaterThan(0);
   });
 });
