@@ -453,23 +453,44 @@ code {
 }
 
 .app-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
   margin-bottom: 0.9rem;
 }
 
+.app-header-inner {
+  width: 100%;
+}
+
 .app-header h1 {
-  margin: 0;
-  font-size: 1.4rem;
+  margin: 0 0 0.35rem;
+  line-height: 0;
+}
+
+.app-title-logo {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+.app-header-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
 }
 
 .subtitle {
   margin: 0;
   color: var(--text-muted);
   font-size: 0.84rem;
+}
+
+.app-version {
+  color: var(--text-dim);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .daw-toolbar-pane {
@@ -1209,6 +1230,19 @@ code {
 
 .daw-dialog-help {
   width: min(720px, 95vw);
+}
+
+.help-dialog-title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.help-dialog-version {
+  font-size: 0.84rem;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .help-about {

@@ -71,6 +71,7 @@ import {
 import type { PlaybackTransport, TransportState } from '../../transport/index.ts';
 import { CHANNELS, type ChannelId } from '../../types/index.ts';
 import { mountTemplate } from '../template.ts';
+import { APP_VERSION } from '../../version.ts';
 import aboutHtml from './about.html?raw';
 import templateHtml from './editor.html?raw';
 import { createEnvelopeDialogController } from './envelope-dialog.ts';
@@ -359,9 +360,11 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   // About & Keyboard Shortcuts Dialog
   const helpDialog = container.querySelector<HTMLDialogElement>('[data-help-dialog]')!;
+  const helpVersionEl = helpDialog.querySelector<HTMLElement>('[data-help-version]')!;
   const helpAboutEl = helpDialog.querySelector<HTMLElement>('[data-help-about]')!;
   const openLicensesBtn = helpDialog.querySelector<HTMLButtonElement>('[data-action="open-licenses"]')!;
   const helpCloseBtn = helpDialog.querySelector<HTMLButtonElement>('[data-help-close]')!;
+  helpVersionEl.textContent = `build ${APP_VERSION}`;
   mountTemplate(helpAboutEl, aboutHtml);
 
   // Third-Party Asset Licences Dialog
