@@ -4,6 +4,8 @@
 
 **MagicalLute** is a browser-based piano roll and bytecode optimizer for creating and editing music tracks compatible with the NES Final Fantasy 1 music driver.
 
+[Open MagicalLute now](https://briancumminger.github.io/MagicalLute/)
+
 ![Screenshot](src/assets/screenshots/screenshot.png)
 
 ## Features

@@ -414,7 +414,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   let lastBarForToolbar = -1;
   let lastSubdivisionsForToolbar = -1;
   let lastBeatUnitForToolbar = -1;
-  let lengthDisplayMode: LengthDisplayMode = 'frames';
+  let lengthDisplayMode: LengthDisplayMode = 'relative';
   let lastLengthModeForToolbar: LengthDisplayMode | null = null;
   let syncingHScroll = false;
   let draggingHScroll = false;
@@ -441,10 +441,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     slider.addEventListener('change', blurIfMouse);
   }
 
-  // Restore persisted Length display mode ('frames' vs 'relative')
+  // Restore persisted Length display mode ('relative' by default, or 'frames')
   try {
-    if (window.localStorage.getItem(LENGTH_MODE_STORAGE_KEY) === 'relative') {
-      lengthDisplayMode = 'relative';
+    if (window.localStorage.getItem(LENGTH_MODE_STORAGE_KEY) === 'frames') {
+      lengthDisplayMode = 'frames';
     }
   } catch {
     // Ignore storage errors in restricted browser contexts.
