@@ -4,6 +4,7 @@ import endIconSvg from '../../assets/icons/end.svg?raw';
 import eraseIconSvg from '../../assets/icons/erase.svg?raw';
 import insertIconSvg from '../../assets/icons/insert.svg?raw';
 import nextIconSvg from '../../assets/icons/next.svg?raw';
+import appLicenseText from '../../../LICENSE?raw';
 import lelandLicenseText from '../../assets/icons/notes/LICENSE-LELAND.txt?raw';
 import pasteIconSvg from '../../assets/icons/paste.svg?raw';
 import playIconSvg from '../../assets/icons/play.svg?raw';
@@ -358,11 +359,15 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   helpVersionEl.textContent = `build ${APP_VERSION}`;
   mountTemplate(helpAboutEl, aboutHtml);
 
-  // Third-Party Asset Licences Dialog
+  // Licences Dialog
   const licensesDialog = container.querySelector<HTMLDialogElement>('[data-licenses-dialog]')!;
   const licensesBodyEl = licensesDialog.querySelector<HTMLElement>('[data-licenses-body]')!;
   const licensesCloseBtn = licensesDialog.querySelector<HTMLButtonElement>('[data-licenses-close]')!;
   mountTemplate(licensesBodyEl, licensesHtml);
+  const appLicenseEl = licensesBodyEl.querySelector<HTMLElement>('[data-app-license-text]');
+  if (appLicenseEl) {
+    appLicenseEl.textContent = appLicenseText.trim();
+  }
   const lelandLicenseEl = licensesBodyEl.querySelector<HTMLElement>('[data-leland-license-text]');
   if (lelandLicenseEl) {
     lelandLicenseEl.textContent = lelandLicenseText.trim();

@@ -35,3 +35,8 @@ Run locally:
 ```shell
 npm run dev     # Start Vite to build/serve locally
 ```
+
+## License
+MagicalLute is released under the [MIT License](LICENSE).
+
+Bundled third-party visual assets (Leland music font glyphs, Material Symbols, Material Design Icons, and IconOven icons) remain under their respective licenses; see the in-app **Licences** dialog for full attributions.
