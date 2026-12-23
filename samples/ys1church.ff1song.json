@@ -29,569 +29,481 @@
     "startFrame": 0,
     "endFrame": 1224
   },
+  "compiled": {
+    "baseAddress": 0,
+    "sq1": "FBE0F808D8B6D946B89878987848663848684868D8B8D94676669676B696DA06D9B6DA464C3C4C39183848D9B8DA08D998B878986844C6D8B6D9463848662674C6267668789626B4C676DA08482848D14B0068987898D15200D9B8786878DA08D9786878DA28D9786878DA486876D974BC9CBC99789874C6D00000",
+    "sq2": "FBE3F808CCD8B6D946B89878987848663848684868D8B8D94676669676B696DA06D9B6DA464C3C4C39183848D9B8DA08D998B878986844C6D8B6D9463848662674C6267668789626B4C676DA08482848D14C0068987898D15300D9B8786878DA08D9786878DA28D9786878DA486876D974BC9CBC99789874CEC9D00000",
+    "tri": "FBC6D846C6D946C636C666C646C666C676C696C6B6C6D8B6C6D946C4D8B6D948D8B878B846C676C6B6C676C6D926C676C666C656C6DA56C648785878D13800DA98DB08DAB8DB08D13F00D976C696C6B6C6DA06C626C6D926C676C4D00000"
+  },
   "tracks": {
     "sq1": {
       "notes": [
         {
-          "id": "n_6a6dff88_57",
           "startFrame": 0,
           "durationFrames": 18,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_16",
           "startFrame": 18,
           "durationFrames": 18,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_17",
           "startFrame": 36,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_18",
           "startFrame": 45,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_19",
           "startFrame": 54,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_20",
           "startFrame": 63,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_21",
           "startFrame": 72,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_22",
           "startFrame": 81,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_23",
           "startFrame": 90,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_24",
           "startFrame": 108,
           "durationFrames": 9,
           "pitch": 63
         },
         {
-          "id": "n_6a6dff88_25",
           "startFrame": 117,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_26",
           "startFrame": 126,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_27",
           "startFrame": 135,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_28",
           "startFrame": 144,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_29",
           "startFrame": 153,
           "durationFrames": 9,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_30",
           "startFrame": 162,
           "durationFrames": 18,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_31",
           "startFrame": 180,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_32",
           "startFrame": 198,
           "durationFrames": 18,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_33",
           "startFrame": 216,
           "durationFrames": 18,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_34",
           "startFrame": 234,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_35",
           "startFrame": 252,
           "durationFrames": 18,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_36",
           "startFrame": 270,
           "durationFrames": 18,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_37",
           "startFrame": 288,
           "durationFrames": 18,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_38",
           "startFrame": 306,
           "durationFrames": 18,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_39",
           "startFrame": 324,
           "durationFrames": 18,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_58",
           "startFrame": 342,
           "durationFrames": 4,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_59",
           "startFrame": 346,
           "durationFrames": 4,
           "pitch": 75
         },
         {
-          "id": "n_6a6dff88_60",
           "startFrame": 350,
           "durationFrames": 4,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_61",
           "startFrame": 354,
           "durationFrames": 6,
           "pitch": 75
         },
         {
-          "id": "n_6a6dff88_40",
           "startFrame": 360,
           "durationFrames": 9,
           "pitch": 73
         },
         {
-          "id": "n_6a6dff88_41",
           "startFrame": 369,
           "durationFrames": 9,
           "pitch": 75
         },
         {
-          "id": "n_6a6dff88_42",
           "startFrame": 378,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_46",
           "startFrame": 387,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_47",
           "startFrame": 396,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_48",
           "startFrame": 405,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_49",
           "startFrame": 414,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_50",
           "startFrame": 423,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_51",
           "startFrame": 432,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_52",
           "startFrame": 441,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_53",
           "startFrame": 450,
           "durationFrames": 36,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_62",
           "startFrame": 504,
           "durationFrames": 18,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_63",
           "startFrame": 522,
           "durationFrames": 18,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_64",
           "startFrame": 540,
           "durationFrames": 9,
           "pitch": 63
         },
         {
-          "id": "n_6a6dff88_65",
           "startFrame": 549,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_66",
           "startFrame": 558,
           "durationFrames": 18,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_67",
           "startFrame": 576,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_68",
           "startFrame": 594,
           "durationFrames": 36,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_69",
           "startFrame": 648,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_70",
           "startFrame": 666,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_71",
           "startFrame": 684,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_72",
           "startFrame": 693,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_73",
           "startFrame": 702,
           "durationFrames": 18,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_74",
           "startFrame": 720,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_75",
           "startFrame": 738,
           "durationFrames": 36,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_76",
           "startFrame": 792,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_82",
           "startFrame": 810,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_83",
           "startFrame": 819,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_84",
           "startFrame": 828,
           "durationFrames": 9,
           "pitch": 74
         },
         {
-          "id": "n_6a6dff88_85",
           "startFrame": 837,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_86",
           "startFrame": 846,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_87",
           "startFrame": 855,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_88",
           "startFrame": 864,
           "durationFrames": 9,
           "pitch": 74
         },
         {
-          "id": "n_6a6dff88_89",
           "startFrame": 873,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_90",
           "startFrame": 882,
           "durationFrames": 9,
           "pitch": 78
         },
         {
-          "id": "n_6a6dff88_91",
           "startFrame": 891,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_92",
           "startFrame": 900,
           "durationFrames": 9,
           "pitch": 79
         },
         {
-          "id": "n_6a6dff88_93",
           "startFrame": 909,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_94",
           "startFrame": 918,
           "durationFrames": 9,
           "pitch": 78
         },
         {
-          "id": "n_6a6dff88_95",
           "startFrame": 927,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_96",
           "startFrame": 936,
           "durationFrames": 9,
           "pitch": 79
         },
         {
-          "id": "n_6a6dff88_97",
           "startFrame": 945,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_98",
           "startFrame": 954,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_99",
           "startFrame": 963,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_100",
           "startFrame": 972,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_101",
           "startFrame": 981,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_102",
           "startFrame": 990,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_103",
           "startFrame": 999,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_104",
           "startFrame": 1008,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_105",
           "startFrame": 1017,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_106",
           "startFrame": 1026,
           "durationFrames": 9,
           "pitch": 74
         },
         {
-          "id": "n_6a6dff88_107",
           "startFrame": 1035,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_108",
           "startFrame": 1044,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_109",
           "startFrame": 1053,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_110",
           "startFrame": 1062,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_111",
           "startFrame": 1071,
           "durationFrames": 9,
           "pitch": 78
         },
         {
-          "id": "n_6a6dff88_112",
           "startFrame": 1080,
           "durationFrames": 18,
           "pitch": 79
         },
         {
-          "id": "n_6a6dff88_113",
           "startFrame": 1098,
           "durationFrames": 36,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_114",
           "startFrame": 1134,
           "durationFrames": 4,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_116",
           "startFrame": 1138,
           "durationFrames": 4,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_117",
           "startFrame": 1142,
           "durationFrames": 4,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_118",
           "startFrame": 1146,
           "durationFrames": 6,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_119",
           "startFrame": 1152,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_120",
           "startFrame": 1161,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_121",
           "startFrame": 1170,
           "durationFrames": 36,
           "pitch": 67
@@ -613,565 +525,471 @@
     "sq2": {
       "notes": [
         {
-          "id": "n_6a6dff88_179",
           "startFrame": 4,
           "durationFrames": 18,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_180",
           "startFrame": 22,
           "durationFrames": 18,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_181",
           "startFrame": 40,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_182",
           "startFrame": 49,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_183",
           "startFrame": 58,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_184",
           "startFrame": 67,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_185",
           "startFrame": 76,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_186",
           "startFrame": 85,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_187",
           "startFrame": 94,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_188",
           "startFrame": 112,
           "durationFrames": 9,
           "pitch": 63
         },
         {
-          "id": "n_6a6dff88_189",
           "startFrame": 121,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_190",
           "startFrame": 130,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_191",
           "startFrame": 139,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_192",
           "startFrame": 148,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_193",
           "startFrame": 157,
           "durationFrames": 9,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_194",
           "startFrame": 166,
           "durationFrames": 18,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_195",
           "startFrame": 184,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_196",
           "startFrame": 202,
           "durationFrames": 18,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_197",
           "startFrame": 220,
           "durationFrames": 18,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_198",
           "startFrame": 238,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_199",
           "startFrame": 256,
           "durationFrames": 18,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_200",
           "startFrame": 274,
           "durationFrames": 18,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_201",
           "startFrame": 292,
           "durationFrames": 18,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_202",
           "startFrame": 310,
           "durationFrames": 18,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_203",
           "startFrame": 328,
           "durationFrames": 18,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_204",
           "startFrame": 346,
           "durationFrames": 4,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_205",
           "startFrame": 350,
           "durationFrames": 4,
           "pitch": 75
         },
         {
-          "id": "n_6a6dff88_206",
           "startFrame": 354,
           "durationFrames": 4,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_207",
           "startFrame": 358,
           "durationFrames": 6,
           "pitch": 75
         },
         {
-          "id": "n_6a6dff88_208",
           "startFrame": 364,
           "durationFrames": 9,
           "pitch": 73
         },
         {
-          "id": "n_6a6dff88_209",
           "startFrame": 373,
           "durationFrames": 9,
           "pitch": 75
         },
         {
-          "id": "n_6a6dff88_210",
           "startFrame": 382,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_211",
           "startFrame": 391,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_212",
           "startFrame": 400,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_213",
           "startFrame": 409,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_214",
           "startFrame": 418,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_215",
           "startFrame": 427,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_216",
           "startFrame": 436,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_217",
           "startFrame": 445,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_218",
           "startFrame": 454,
           "durationFrames": 36,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_219",
           "startFrame": 508,
           "durationFrames": 18,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_220",
           "startFrame": 526,
           "durationFrames": 18,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_221",
           "startFrame": 544,
           "durationFrames": 9,
           "pitch": 63
         },
         {
-          "id": "n_6a6dff88_222",
           "startFrame": 553,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_223",
           "startFrame": 562,
           "durationFrames": 18,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_224",
           "startFrame": 580,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_225",
           "startFrame": 598,
           "durationFrames": 36,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_226",
           "startFrame": 652,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_227",
           "startFrame": 670,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_228",
           "startFrame": 688,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_229",
           "startFrame": 697,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_230",
           "startFrame": 706,
           "durationFrames": 18,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_231",
           "startFrame": 724,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_232",
           "startFrame": 742,
           "durationFrames": 36,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_233",
           "startFrame": 796,
           "durationFrames": 18,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_234",
           "startFrame": 814,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_235",
           "startFrame": 823,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_236",
           "startFrame": 832,
           "durationFrames": 9,
           "pitch": 74
         },
         {
-          "id": "n_6a6dff88_237",
           "startFrame": 841,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_238",
           "startFrame": 850,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_239",
           "startFrame": 859,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_240",
           "startFrame": 868,
           "durationFrames": 9,
           "pitch": 74
         },
         {
-          "id": "n_6a6dff88_241",
           "startFrame": 877,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_242",
           "startFrame": 886,
           "durationFrames": 9,
           "pitch": 78
         },
         {
-          "id": "n_6a6dff88_243",
           "startFrame": 895,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_244",
           "startFrame": 904,
           "durationFrames": 9,
           "pitch": 79
         },
         {
-          "id": "n_6a6dff88_245",
           "startFrame": 913,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_246",
           "startFrame": 922,
           "durationFrames": 9,
           "pitch": 78
         },
         {
-          "id": "n_6a6dff88_247",
           "startFrame": 931,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_248",
           "startFrame": 940,
           "durationFrames": 9,
           "pitch": 79
         },
         {
-          "id": "n_6a6dff88_249",
           "startFrame": 949,
           "durationFrames": 9,
           "pitch": 81
         },
         {
-          "id": "n_6a6dff88_250",
           "startFrame": 958,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_251",
           "startFrame": 967,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_252",
           "startFrame": 976,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_253",
           "startFrame": 985,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_254",
           "startFrame": 994,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_255",
           "startFrame": 1003,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_256",
           "startFrame": 1012,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_257",
           "startFrame": 1021,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_258",
           "startFrame": 1030,
           "durationFrames": 9,
           "pitch": 74
         },
         {
-          "id": "n_6a6dff88_259",
           "startFrame": 1039,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_260",
           "startFrame": 1048,
           "durationFrames": 9,
           "pitch": 66
         },
         {
-          "id": "n_6a6dff88_261",
           "startFrame": 1057,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_262",
           "startFrame": 1066,
           "durationFrames": 9,
           "pitch": 76
         },
         {
-          "id": "n_6a6dff88_263",
           "startFrame": 1075,
           "durationFrames": 9,
           "pitch": 78
         },
         {
-          "id": "n_6a6dff88_264",
           "startFrame": 1084,
           "durationFrames": 18,
           "pitch": 79
         },
         {
-          "id": "n_6a6dff88_265",
           "startFrame": 1102,
           "durationFrames": 36,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_266",
           "startFrame": 1138,
           "durationFrames": 4,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_267",
           "startFrame": 1142,
           "durationFrames": 4,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_268",
           "startFrame": 1146,
           "durationFrames": 4,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_269",
           "startFrame": 1150,
           "durationFrames": 6,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_270",
           "startFrame": 1156,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_271",
           "startFrame": 1165,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_272",
           "startFrame": 1174,
           "durationFrames": 36,
           "pitch": 67
@@ -1193,289 +1011,241 @@
     "tri": {
       "notes": [
         {
-          "id": "n_6a6dff88_130",
           "startFrame": 18,
           "durationFrames": 18,
           "pitch": 40
         },
         {
-          "id": "n_6a6dff88_131",
           "startFrame": 54,
           "durationFrames": 18,
           "pitch": 52
         },
         {
-          "id": "n_6a6dff88_132",
           "startFrame": 90,
           "durationFrames": 18,
           "pitch": 51
         },
         {
-          "id": "n_6a6dff88_133",
           "startFrame": 126,
           "durationFrames": 18,
           "pitch": 54
         },
         {
-          "id": "n_6a6dff88_134",
           "startFrame": 162,
           "durationFrames": 18,
           "pitch": 52
         },
         {
-          "id": "n_6a6dff88_135",
           "startFrame": 198,
           "durationFrames": 18,
           "pitch": 54
         },
         {
-          "id": "n_6a6dff88_136",
           "startFrame": 234,
           "durationFrames": 18,
           "pitch": 55
         },
         {
-          "id": "n_6a6dff88_137",
           "startFrame": 270,
           "durationFrames": 18,
           "pitch": 57
         },
         {
-          "id": "n_6a6dff88_138",
           "startFrame": 306,
           "durationFrames": 18,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_139",
           "startFrame": 342,
           "durationFrames": 18,
           "pitch": 47
         },
         {
-          "id": "n_6a6dff88_145",
           "startFrame": 378,
           "durationFrames": 18,
           "pitch": 52
         },
         {
-          "id": "n_6a6dff88_146",
           "startFrame": 432,
           "durationFrames": 18,
           "pitch": 47
         },
         {
-          "id": "n_6a6dff88_140",
           "startFrame": 450,
           "durationFrames": 9,
           "pitch": 52
         },
         {
-          "id": "n_6a6dff88_141",
           "startFrame": 459,
           "durationFrames": 9,
           "pitch": 47
         },
         {
-          "id": "n_6a6dff88_142",
           "startFrame": 468,
           "durationFrames": 9,
           "pitch": 43
         },
         {
-          "id": "n_6a6dff88_143",
           "startFrame": 477,
           "durationFrames": 9,
           "pitch": 47
         },
         {
-          "id": "n_6a6dff88_144",
           "startFrame": 486,
           "durationFrames": 18,
           "pitch": 40
         },
         {
-          "id": "n_6a6dff88_147",
           "startFrame": 522,
           "durationFrames": 18,
           "pitch": 43
         },
         {
-          "id": "n_6a6dff88_148",
           "startFrame": 558,
           "durationFrames": 18,
           "pitch": 47
         },
         {
-          "id": "n_6a6dff88_149",
           "startFrame": 594,
           "durationFrames": 18,
           "pitch": 43
         },
         {
-          "id": "n_6a6dff88_150",
           "startFrame": 630,
           "durationFrames": 18,
           "pitch": 50
         },
         {
-          "id": "n_6a6dff88_151",
           "startFrame": 666,
           "durationFrames": 18,
           "pitch": 55
         },
         {
-          "id": "n_6a6dff88_152",
           "startFrame": 702,
           "durationFrames": 18,
           "pitch": 54
         },
         {
-          "id": "n_6a6dff88_153",
           "startFrame": 738,
           "durationFrames": 18,
           "pitch": 53
         },
         {
-          "id": "n_6a6dff88_154",
           "startFrame": 774,
           "durationFrames": 18,
           "pitch": 65
         },
         {
-          "id": "n_6a6dff88_155",
           "startFrame": 810,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_156",
           "startFrame": 819,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_157",
           "startFrame": 828,
           "durationFrames": 9,
           "pitch": 65
         },
         {
-          "id": "n_6a6dff88_158",
           "startFrame": 837,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_159",
           "startFrame": 846,
           "durationFrames": 9,
           "pitch": 64
         },
         {
-          "id": "n_6a6dff88_160",
           "startFrame": 855,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_161",
           "startFrame": 864,
           "durationFrames": 9,
           "pitch": 65
         },
         {
-          "id": "n_6a6dff88_162",
           "startFrame": 873,
           "durationFrames": 9,
           "pitch": 67
         },
         {
-          "id": "n_6a6dff88_163",
           "startFrame": 882,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_164",
           "startFrame": 891,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_165",
           "startFrame": 900,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_166",
           "startFrame": 909,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_167",
           "startFrame": 918,
           "durationFrames": 9,
           "pitch": 69
         },
         {
-          "id": "n_6a6dff88_168",
           "startFrame": 927,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_169",
           "startFrame": 936,
           "durationFrames": 9,
           "pitch": 71
         },
         {
-          "id": "n_6a6dff88_170",
           "startFrame": 945,
           "durationFrames": 9,
           "pitch": 72
         },
         {
-          "id": "n_6a6dff88_171",
           "startFrame": 954,
           "durationFrames": 18,
           "pitch": 55
         },
         {
-          "id": "n_6a6dff88_172",
           "startFrame": 990,
           "durationFrames": 18,
           "pitch": 57
         },
         {
-          "id": "n_6a6dff88_173",
           "startFrame": 1026,
           "durationFrames": 18,
           "pitch": 59
         },
         {
-          "id": "n_6a6dff88_174",
           "startFrame": 1062,
           "durationFrames": 18,
           "pitch": 60
         },
         {
-          "id": "n_6a6dff88_175",
           "startFrame": 1098,
           "durationFrames": 18,
           "pitch": 62
         },
         {
-          "id": "n_6a6dff88_176",
           "startFrame": 1134,
           "durationFrames": 18,
           "pitch": 50
         },
         {
-          "id": "n_6a6dff88_177",
           "startFrame": 1170,
           "durationFrames": 18,
           "pitch": 55

@@ -116,11 +116,14 @@ export {
 
 export {
   DEFAULT_STORAGE_KEY,
+  SILENT_LOOP_HEX_AT_ZERO,
   SongParseError,
   clearSongFromLocalStorage,
   deserializeSong,
   loadSongFromLocalStorage,
   saveSongToLocalStorage,
   serializeSong,
+  type SerializeSongOptions,
+  type SerializedCompiledSong,
   type StorageLike,
 } from './persistence.ts';

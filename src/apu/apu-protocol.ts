@@ -8,4 +8,7 @@ export type ApuWorkletMessage =
   | { readonly type: 'mute'; readonly channel: ChannelId; readonly muted: boolean }
   | { readonly type: 'gain'; readonly channel: ChannelId; readonly gain: number }
   | { readonly type: 'silence' }
-  | { readonly type: 'reset' };
+  | { readonly type: 'reset' }
+  | { readonly type: 'ping'; readonly id: number; readonly quanta?: number };
+
+export type ApuWorkletReply = { readonly type: 'pong'; readonly id: number };

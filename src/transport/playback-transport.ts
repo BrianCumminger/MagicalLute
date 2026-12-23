@@ -67,6 +67,8 @@ export class PlaybackTransport {
   private timerId: ReturnType<typeof setInterval> | null = null;
   private lastTickMs = 0;
   private accumulatorMs = 0;
+  private playRequestToken = 0;
+  private isStarting = false;
   private readonly listeners = new Set<TransportListener>();
 
   constructor(options: PlaybackTransportOptions) {
@@ -81,6 +83,8 @@ export class PlaybackTransport {
     pointers: TrackPointers,
     active?: Readonly<Partial<Record<ChannelId, boolean>>>,
   ): void {
+    this.playRequestToken++;
+    this.isStarting = false;
     this.stopTimer();
     this.apu.silenceAll();
     this.engine.load(memory, pointers, active);
@@ -92,11 +96,22 @@ export class PlaybackTransport {
   }
 
   async play(): Promise<void> {
-    if (!this.loaded) return;
+    if (!this.loaded || this.status === 'playing' || this.isStarting) return;
 
-    if (this.ensureAudioStarted) {
-      await this.ensureAudioStarted();
+    const token = ++this.playRequestToken;
+    this.isStarting = true;
+
+    try {
+      if (this.ensureAudioStarted) {
+        await this.ensureAudioStarted();
+      }
+    } finally {
+      if (token === this.playRequestToken) {
+        this.isStarting = false;
+      }
     }
+
+    if (token !== this.playRequestToken || !this.loaded) return;
 
     if (this.lastResult?.stopped) {
       this.engine.reset();
@@ -130,6 +145,12 @@ export class PlaybackTransport {
   }
 
   pause(): void {
+    if (this.isStarting) {
+      this.playRequestToken++;
+      this.isStarting = false;
+      this.apu.silenceAll();
+      return;
+    }
     if (this.status !== 'playing') return;
     this.stopTimer();
     this.apu.silenceAll();
@@ -138,6 +159,8 @@ export class PlaybackTransport {
   }
 
   stop(): void {
+    this.playRequestToken++;
+    this.isStarting = false;
     this.stopTimer();
     this.apu.silenceAll();
     if (this.loaded) {
@@ -221,6 +244,8 @@ export class PlaybackTransport {
   }
 
   dispose(): void {
+    this.playRequestToken++;
+    this.isStarting = false;
     this.stopTimer();
     this.apu.silenceAll();
     this.listeners.clear();

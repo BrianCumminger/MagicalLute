@@ -1,5 +1,6 @@
 import type { ChannelId } from '../types/index.ts';
 import { normalizeBarEvents, normalizeBeatUnit } from './bar-grid.ts';
+import { compileSong } from './compiler.ts';
 import {
   SONG_SCHEMA_VERSION,
   createLoopId,
@@ -30,8 +31,97 @@ export class SongParseError extends Error {
   }
 }
 
-export function serializeSong(song: Song): string {
-  return JSON.stringify(song, null, 2);
+/**
+ * 5-byte FF1 silent loop (`$FE $C0 $D0 $01 $00`) normalized to base `$0000`.
+ * Emitted for empty channels inside `compiled` so every channel is directly safe
+ * for FF1 Bank 0D / FF1Randomizer without special-case empty-channel handling.
+ */
+export const SILENT_LOOP_HEX_AT_ZERO = 'FEC0D00100';
+
+export interface SerializedCompiledSong {
+  /** Base address ($0000) that all $D0-$D7 loop pointers in `sq1`/`sq2`/`tri` are relative to. */
+  readonly baseAddress: 0;
+  readonly sq1: string;
+  readonly sq2: string;
+  readonly tri: string;
+}
+
+export interface SerializeSongOptions {
+  /**
+   * When true (default), embeds optimized 0-based FF1 bytecode under `compiled`
+   * (omitted gracefully if the song currently has a compile error).
+   * Pass `false` for fast auto-save writes (e.g. localStorage).
+   */
+  readonly includeCompiled?: boolean;
+}
+
+function stripRuntimeIds(song: Song) {
+  const stripNotes = (notes: readonly SongNote[]) =>
+    notes.map(({ startFrame, durationFrames, pitch }) => ({
+      startFrame,
+      durationFrames,
+      pitch,
+    }));
+
+  return {
+    version: song.version,
+    title: song.title,
+    barFrames: song.barFrames,
+    barOffsetFrames: song.barOffsetFrames,
+    beatDivisions: song.beatDivisions,
+    barEvents: song.barEvents,
+    channelModes: song.channelModes,
+    tempoEvents: song.tempoEvents,
+    finiteLoops: song.finiteLoops.map(({ startFrame, endFrame, repeatCount }) => ({
+      startFrame,
+      endFrame,
+      repeatCount,
+    })),
+    loop: song.loop,
+    tracks: {
+      sq1: {
+        notes: stripNotes(song.tracks.sq1.notes),
+        envelopeEvents: song.tracks.sq1.envelopeEvents,
+      },
+      sq2: {
+        notes: stripNotes(song.tracks.sq2.notes),
+        envelopeEvents: song.tracks.sq2.envelopeEvents,
+      },
+      tri: {
+        notes: stripNotes(song.tracks.tri.notes),
+      },
+    },
+  };
+}
+
+export function serializeSong(song: Song, options: SerializeSongOptions = {}): string {
+  const { tracks, ...header } = stripRuntimeIds(song);
+  const includeCompiled = options.includeCompiled ?? true;
+  if (!includeCompiled) {
+    return JSON.stringify({ ...header, tracks }, null, 2);
+  }
+
+  let compiled: SerializedCompiledSong | undefined;
+  try {
+    const result = compileSong(song, {
+      targetBases: { sq1: 0, sq2: 0, tri: 0 },
+      optimize: true,
+    });
+    compiled = {
+      baseAddress: 0,
+      sq1: result.hex.sq1 || SILENT_LOOP_HEX_AT_ZERO,
+      sq2: result.hex.sq2 || SILENT_LOOP_HEX_AT_ZERO,
+      tri: result.hex.tri || SILENT_LOOP_HEX_AT_ZERO,
+    };
+  } catch {
+    // Allow saving work-in-progress projects even when they currently have compile errors.
+  }
+
+  if (!compiled) {
+    return JSON.stringify({ ...header, tracks }, null, 2);
+  }
+
+  return JSON.stringify({ ...header, compiled, tracks }, null, 2);
 }
 
 export function deserializeSong(json: string): Song {
@@ -117,7 +207,7 @@ export function saveSongToLocalStorage(
   if (!target) return false;
 
   try {
-    target.setItem(key, serializeSong(song));
+    target.setItem(key, serializeSong(song, { includeCompiled: false }));
     return true;
   } catch {
     return false;

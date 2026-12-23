@@ -29,47 +29,46 @@
     "startFrame": 306,
     "endFrame": 498
   },
+  "compiled": {
+    "baseAddress": 0,
+    "sq1": "FEE0F80CD944C604C6D874D950C3C9462642F809C8C0D01500",
+    "sq2": "FEE0F80CDA04C6D974C64496C8B6C896C884A484C874C0D01600",
+    "tri": "FED976C446C404525811161A01060AC0D00F00"
+  },
   "tracks": {
     "sq1": {
       "notes": [
         {
-          "id": "n_844da912_1171",
           "startFrame": 0,
           "durationFrames": 24,
           "pitch": 64
         },
         {
-          "id": "n_844da912_1172",
           "startFrame": 36,
           "durationFrames": 24,
           "pitch": 60
         },
         {
-          "id": "n_844da912_1173",
           "startFrame": 72,
           "durationFrames": 24,
           "pitch": 55
         },
         {
-          "id": "n_844da912_1174",
           "startFrame": 96,
           "durationFrames": 48,
           "pitch": 65
         },
         {
-          "id": "n_844da912_1175",
           "startFrame": 228,
           "durationFrames": 12,
           "pitch": 64
         },
         {
-          "id": "n_844da912_1176",
           "startFrame": 240,
           "durationFrames": 12,
           "pitch": 62
         },
         {
-          "id": "n_844da912_1177",
           "startFrame": 252,
           "durationFrames": 48,
           "pitch": 64
@@ -101,61 +100,51 @@
     "sq2": {
       "notes": [
         {
-          "id": "n_844da912_1178",
           "startFrame": 0,
           "durationFrames": 24,
           "pitch": 72
         },
         {
-          "id": "n_844da912_1179",
           "startFrame": 36,
           "durationFrames": 24,
           "pitch": 67
         },
         {
-          "id": "n_844da912_1180",
           "startFrame": 72,
           "durationFrames": 24,
           "pitch": 64
         },
         {
-          "id": "n_844da912_1181",
           "startFrame": 96,
           "durationFrames": 12,
           "pitch": 69
         },
         {
-          "id": "n_844da912_1182",
           "startFrame": 114,
           "durationFrames": 12,
           "pitch": 71
         },
         {
-          "id": "n_844da912_1183",
           "startFrame": 132,
           "durationFrames": 12,
           "pitch": 69
         },
         {
-          "id": "n_844da912_1184",
           "startFrame": 150,
           "durationFrames": 24,
           "pitch": 68
         },
         {
-          "id": "n_844da912_1185",
           "startFrame": 174,
           "durationFrames": 24,
           "pitch": 70
         },
         {
-          "id": "n_844da912_1186",
           "startFrame": 198,
           "durationFrames": 24,
           "pitch": 68
         },
         {
-          "id": "n_844da912_1187",
           "startFrame": 228,
           "durationFrames": 24,
           "pitch": 67
@@ -177,67 +166,56 @@
     "tri": {
       "notes": [
         {
-          "id": "n_844da912_1188",
           "startFrame": 0,
           "durationFrames": 12,
           "pitch": 55
         },
         {
-          "id": "n_844da912_1189",
           "startFrame": 36,
           "durationFrames": 12,
           "pitch": 52
         },
         {
-          "id": "n_844da912_1190",
           "startFrame": 72,
           "durationFrames": 24,
           "pitch": 48
         },
         {
-          "id": "n_844da912_1191",
           "startFrame": 96,
           "durationFrames": 48,
           "pitch": 53
         },
         {
-          "id": "n_844da912_1192",
           "startFrame": 144,
           "durationFrames": 6,
           "pitch": 53
         },
         {
-          "id": "n_844da912_1193",
           "startFrame": 150,
           "durationFrames": 24,
           "pitch": 49
         },
         {
-          "id": "n_844da912_1194",
           "startFrame": 174,
           "durationFrames": 48,
           "pitch": 49
         },
         {
-          "id": "n_844da912_1195",
           "startFrame": 222,
           "durationFrames": 6,
           "pitch": 49
         },
         {
-          "id": "n_844da912_1196",
           "startFrame": 228,
           "durationFrames": 48,
           "pitch": 48
         },
         {
-          "id": "n_844da912_1197",
           "startFrame": 276,
           "durationFrames": 24,
           "pitch": 48
         },
         {
-          "id": "n_844da912_1198",
           "startFrame": 300,
           "durationFrames": 6,
           "pitch": 48

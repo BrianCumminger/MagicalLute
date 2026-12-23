@@ -107,4 +107,51 @@ describe('PlaybackTransport', () => {
 
     transport.dispose();
   });
+
+  it('waits for audio readiness before stepping frame 0 and cancels cleanly if stopped mid-startup', async () => {
+    const apu = new MockApuSink();
+    const engine = new Ff1MusicEngine();
+    let resolveAudio!: () => void;
+    const ensureAudioStarted = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveAudio = resolve;
+        }),
+    );
+
+    const transport = new PlaybackTransport({ engine, apu, ensureAudioStarted });
+    const loaded = loadHexTracks({
+      sq1Hex: 'FE D9 E0 F8 08 02 D0 00 80',
+      sq2Hex: '',
+      triHex: '',
+      sq1BaseHex: '8000',
+      sq2BaseHex: '9000',
+      triBaseHex: 'A000',
+    });
+    transport.load(loaded.memory, loaded.pointers, loaded.active);
+
+    // Trigger play (and a duplicate play click while audio is warming up)
+    const p1 = transport.play();
+    const p2 = transport.play();
+    expect(ensureAudioStarted).toHaveBeenCalledTimes(1);
+    expect(apu.writes).toHaveLength(0);
+    expect(transport.getState().status).toBe('stopped');
+
+    // Stopping while audio is still initializing cancels pending playback
+    transport.stop();
+    resolveAudio();
+    await Promise.all([p1, p2]);
+    expect(transport.getState().status).toBe('stopped');
+    expect(apu.writes).toHaveLength(0);
+
+    // Next play waits until audio resolves, then immediately emits frame 0
+    const p3 = transport.play();
+    expect(apu.writes).toHaveLength(0);
+    resolveAudio();
+    await p3;
+    expect(transport.getState().status).toBe('playing');
+    expect(apu.writes.length).toBeGreaterThan(0);
+
+    transport.dispose();
+  });
 });

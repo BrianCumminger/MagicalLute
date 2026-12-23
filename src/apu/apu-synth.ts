@@ -2,6 +2,7 @@ import type { ApuRegisterWrite, ApuSink, ChannelId } from '../types/index.ts';
 import {
   APU_WORKLET_PROCESSOR_NAME,
   type ApuWorkletMessage,
+  type ApuWorkletReply,
 } from './apu-protocol.ts';
 import apuWorkletUrl from './apu-worklet.ts?worker&url';
 
@@ -25,6 +26,10 @@ const DEFAULT_FILTER_OPTIONS: OutputFilterOptions = {
   lowpassHz: 8500,
 };
 
+/** Idle silence duration (ms) after which OS/hardware audio endpoints may need a brief warm-up. */
+const AUDIO_IDLE_WARMUP_MS = 10_000;
+const WORKLET_READY_TIMEOUT_MS = 500;
+
 /**
  * Main-thread Web Audio wrapper around the 2A03 AudioWorkletProcessor.
  * Implements `ApuSink` and routes audio through a configurable high-pass +
@@ -39,6 +44,16 @@ export class ApuSynth implements ApuSink {
 
   private masterGain: number;
   private filterOptions: OutputFilterOptions;
+  private startPromise: Promise<void> | null = null;
+  private needsWarmup = true;
+  private lastAudioActivityMs = 0;
+  private nextPingId = 1;
+  private readonly pendingPongs = new Map<number, () => void>();
+  private readonly onVisibilityChange = (): void => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.needsWarmup = true;
+    }
+  };
   private readonly mutedChannels: Record<ChannelId, boolean> = {
     sq1: false,
     sq2: false,
@@ -56,14 +71,36 @@ export class ApuSynth implements ApuSink {
       ...DEFAULT_FILTER_OPTIONS,
       ...options.filter,
     };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
   }
 
   /**
-   * Initializes (or resumes) the AudioContext and loads the 2A03 AudioWorklet.
+   * Initializes (or resumes) the AudioContext, loads the 2A03 AudioWorklet, and waits
+   * until the audio render thread is actively pulling quanta so the start of playback
+   * is never swallowed by cold audio device / tab-return wake-up latency.
    * Must be called from a user gesture (e.g. button click) per browser autoplay policy.
    */
   async ensureStarted(): Promise<void> {
+    if (this.startPromise) {
+      return this.startPromise;
+    }
+
+    const run = this.ensureStartedInternal();
+    this.startPromise = run;
+    try {
+      await run;
+    } finally {
+      if (this.startPromise === run) {
+        this.startPromise = null;
+      }
+    }
+  }
+
+  private async ensureStartedInternal(): Promise<void> {
     if (!this.audioCtx) {
+      this.needsWarmup = true;
       const ctx = new AudioContext();
       if (!ctx.audioWorklet) {
         await ctx.close();
@@ -79,6 +116,15 @@ export class ApuSynth implements ApuSink {
         numberOfOutputs: 1,
         outputChannelCount: [2],
       });
+      workletNode.port.onmessage = (event: MessageEvent<ApuWorkletReply>) => {
+        if (event.data?.type === 'pong') {
+          const resolve = this.pendingPongs.get(event.data.id);
+          if (resolve) {
+            this.pendingPongs.delete(event.data.id);
+            resolve();
+          }
+        }
+      };
 
       const highpass = ctx.createBiquadFilter();
       highpass.type = 'highpass';
@@ -113,17 +159,64 @@ export class ApuSynth implements ApuSink {
       }
     }
 
-    if (this.audioCtx.state === 'suspended') {
+    if (this.audioCtx.state !== 'running') {
+      this.needsWarmup = true;
       await this.audioCtx.resume();
     }
+
+    const nowMs = performance.now();
+    if (this.lastAudioActivityMs > 0 && nowMs - this.lastAudioActivityMs >= AUDIO_IDLE_WARMUP_MS) {
+      this.needsWarmup = true;
+    }
+
+    const coldWake = this.needsWarmup;
+
+    // Wait for the AudioWorklet's process() to actually pull audio quanta so queued
+    // frame-0 writes aren't collapsed together before the audio thread starts running.
+    await this.waitForWorkletRender(coldWake ? 2 : 1);
+
+    if (coldWake && this.audioCtx) {
+      const baseLat = typeof this.audioCtx.baseLatency === 'number' ? this.audioCtx.baseLatency : 0;
+      const outLat =
+        typeof this.audioCtx.outputLatency === 'number' ? this.audioCtx.outputLatency : 0;
+      const warmupMs = Math.min(180, Math.max(50, Math.round((baseLat + outLat) * 1000) + 40));
+      await new Promise<void>((resolve) => setTimeout(resolve, warmupMs));
+    }
+
+    this.needsWarmup = false;
+    this.lastAudioActivityMs = performance.now();
+  }
+
+  private waitForWorkletRender(quanta: number): Promise<void> {
+    if (!this.workletNode) {
+      return Promise.resolve();
+    }
+
+    const id = this.nextPingId++;
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pendingPongs.delete(id)) {
+          resolve();
+        }
+      }, WORKLET_READY_TIMEOUT_MS);
+
+      this.pendingPongs.set(id, () => {
+        clearTimeout(timer);
+        resolve();
+      });
+
+      this.post({ type: 'ping', id, quanta });
+    });
   }
 
   writeRegister(addr: number, value: number): void {
+    this.lastAudioActivityMs = performance.now();
     this.post({ type: 'write', addr, value });
   }
 
   writeRegisters(writes: readonly ApuRegisterWrite[]): void {
     if (writes.length === 0) return;
+    this.lastAudioActivityMs = performance.now();
     this.post({ type: 'writes', writes });
   }
 
@@ -198,7 +291,15 @@ export class ApuSynth implements ApuSink {
   }
 
   async dispose(): Promise<void> {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    for (const resolve of this.pendingPongs.values()) {
+      resolve();
+    }
+    this.pendingPongs.clear();
     if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
       this.workletNode.disconnect();
       this.workletNode = null;
     }

@@ -7,6 +7,7 @@ import {
   FF1_SCORE_DATA_CPU_BASE,
   FF1_SONG_SLOT_COUNT,
   RomPatchError,
+  SILENT_LOOP_HEX_AT_ZERO,
   SongCompileError,
   SongParseError,
   canEncodeDuration,
@@ -376,15 +377,99 @@ describe('JSON & localStorage persistence', () => {
       },
     };
 
+    const stripIds = (s: Song) => ({
+      ...s,
+      finiteLoops: s.finiteLoops.map(({ startFrame, endFrame, repeatCount }) => ({
+        startFrame,
+        endFrame,
+        repeatCount,
+      })),
+      tracks: {
+        sq1: {
+          ...s.tracks.sq1,
+          notes: s.tracks.sq1.notes.map(({ startFrame, durationFrames, pitch }) => ({
+            startFrame,
+            durationFrames,
+            pitch,
+          })),
+        },
+        sq2: {
+          ...s.tracks.sq2,
+          notes: s.tracks.sq2.notes.map(({ startFrame, durationFrames, pitch }) => ({
+            startFrame,
+            durationFrames,
+            pitch,
+          })),
+        },
+        tri: {
+          notes: s.tracks.tri.notes.map(({ startFrame, durationFrames, pitch }) => ({
+            startFrame,
+            durationFrames,
+            pitch,
+          })),
+        },
+      },
+    });
+
     const json = serializeSong(song);
-    expect(deserializeSong(json)).toEqual(song);
+    // Ephemeral runtime IDs are omitted from serialized JSON and regenerated uniquely on load
+    expect(json).not.toContain('"id"');
+    const roundTripped = deserializeSong(json);
+    expect(stripIds(roundTripped)).toEqual(stripIds(song));
+    expect(roundTripped.tracks.sq1.notes[0].id).toBeTruthy();
+    expect(roundTripped.tracks.tri.notes[0].id).toBeTruthy();
+    expect(roundTripped.tracks.sq1.notes[0].id).not.toBe(roundTripped.tracks.tri.notes[0].id);
 
+    // Embedded `compiled` section carries optimized 0-based hex + silent stub for empty channels
+    const parsed = JSON.parse(json) as {
+      compiled?: { baseAddress: number; sq1: string; sq2: string; tri: string };
+    };
+    expect(parsed.compiled).toBeDefined();
+    expect(parsed.compiled?.baseAddress).toBe(0);
+    expect(parsed.compiled?.sq1).toMatch(/^[0-9A-F]+$/);
+    expect(parsed.compiled?.sq2).toBe(SILENT_LOOP_HEX_AT_ZERO);
+    expect(parsed.compiled?.tri).toMatch(/^[0-9A-F]+$/);
+
+    // Relocating the 0-based compiled bytes to playback memory reproduces exact APU output
+    const direct = compileSong(song, { optimize: true });
+    const relocated = loadHexTracks({
+      sq1BaseHex: '0000',
+      sq2BaseHex: '0000',
+      triBaseHex: '0000',
+      sq1Hex: parsed.compiled!.sq1,
+      sq2Hex: parsed.compiled!.sq2,
+      triHex: parsed.compiled!.tri,
+    });
+    const engDirect = new Ff1MusicEngine();
+    engDirect.load(direct.loaded.memory, direct.loaded.pointers, direct.loaded.active);
+    const engReloc = new Ff1MusicEngine();
+    engReloc.load(relocated.memory, relocated.pointers, { sq1: true, sq2: false, tri: true });
+    for (let f = 0; f < 200; f++) {
+      expect(engReloc.stepFrame().writes).toEqual(engDirect.stepFrame().writes);
+    }
+
+    // Work-in-progress songs with compile errors still serialize cleanly without `compiled`
+    const uncompilable: Song = {
+      ...song,
+      tracks: {
+        ...song.tracks,
+        sq1: {
+          ...song.tracks.sq1,
+          notes: [{ id: 'bad', startFrame: 0, durationFrames: 1, pitch: 60 }],
+        },
+      },
+    };
+    const wipParsed = JSON.parse(serializeSong(uncompilable)) as { compiled?: unknown };
+    expect(wipParsed.compiled).toBeUndefined();
+
+    // localStorage auto-save omits `compiled` for fast live edits
     const storage = createMemoryStorage();
-    expect(saveSongToLocalStorage(song, undefined, storage)).toBe(true);
-    expect(loadSongFromLocalStorage(undefined, storage)).toEqual(song);
+    expect(saveSongToLocalStorage(song, 'fast-key', storage)).toBe(true);
+    expect(JSON.parse(storage.getItem('fast-key')!)).not.toHaveProperty('compiled');
+    expect(stripIds(loadSongFromLocalStorage('fast-key', storage)!)).toEqual(stripIds(song));
 
-    clearSongFromLocalStorage(undefined, storage);
-    expect(loadSongFromLocalStorage(undefined, storage)).toBeNull();
+    clearSongFromLocalStorage('fast-key', storage);
+    expect(loadSongFromLocalStorage('fast-key', storage)).toBeNull();
   });
 
   it('rejects malformed project JSON and returns null on corrupted localStorage', () => {
