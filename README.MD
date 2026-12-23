@@ -27,6 +27,8 @@
 ![Envelope Editor](src/assets/screenshots/env.png)
 ![Tempo Editor](src/assets/screenshots/tempo.png)
 
+If you are transcribing chiptunes from other games you might want to check out [ChipSplit](https://github.com/BrianCumminger/ChipSplit) which I developed in tandem with this app to help myself with this task.
+
 ## Building
 Install Node.js 20.19+ (or 22.12+)
 ```shell
