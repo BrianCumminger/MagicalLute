@@ -29,7 +29,7 @@ Always run `npm test` and `npm run build` before finishing code changes.
 | `src/engine/` | FF1 music driver bytecode interpreter (`ff1-engine.ts`) and exact lookup tables extracted from FF1 `bank_0D.asm` (`ff1-luts.ts`). |
 | `src/transport/` | 60.0988 Hz playback scheduler with pitch-preserving speed scaling, seeking, and per-channel gain (`playback-transport.ts`). |
 | `src/model/` | Pure song model (`song-types.ts`), multi-section bar grid (`bar-grid.ts`), duration/rest decomposition (`durations.ts`), tempo BPM finder & time-signature note classifier (`tempo-finder.ts`), loop timing (`loop-timing.ts`), compiler (`compiler.ts`), bytecode optimizer (`optimizer.ts`), decompiler (`decompiler.ts`), FF1 Bank 0D ROM patcher (`rom-patcher.ts`), and JSON/`localStorage` persistence (`persistence.ts`). |
-| `src/editor/` | Reactive `SongStore` with Undo/Redo, atomic `batch()`, monophonic note transforms, and auto-save (`song-store.ts`), note/envelope/metronome auditioner (`audition.ts`), and built-in demo song (`demo-song.ts`). |
+| `src/editor/` | Reactive `SongStore` with Undo/Redo, atomic `batch()`, monophonic note transforms, and auto-save (`song-store.ts`), note/envelope auditioner (`audition.ts`), and built-in demo song (`demo-song.ts`). |
 | `src/ui/editor/` | Main DAW UI controller (`index.ts`), HTML templates (`editor.html`, `about.html`, `licenses.html`), canvas renderer (`piano-roll-renderer.ts`), Playback & Envelope event dialogs (`playback-dialog.ts`, `envelope-dialog.ts`), live boundary validator (`event-validation.ts`), and Leland note-value icons (`note-icons.ts`). |
 | `src/assets/icons/` | Toolbar SVG icons and `notes/` (extracted Leland SMuFL glyphs + `LICENSE-LELAND.txt`). |
 

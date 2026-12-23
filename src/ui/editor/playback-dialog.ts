@@ -1,4 +1,4 @@
-import type { NoteAuditioner, SongStore } from '../../editor/index.ts';
+import type { SongStore } from '../../editor/index.ts';
 import {
   FRAMES_PER_MINUTE,
   findTempoMatches,
@@ -54,14 +54,12 @@ const SUB_BADGES: readonly {
 /**
  * Self-contained controller for the Playback Event Dialog:
  * - Tempo Change: BPM best-fit calculator with Tap Tempo, error%, subdivision coverage badges,
- *   4-beat NES metronome preview, and optional auto-sync of `barFrames`.
+ *   and optional auto-sync of `barFrames`.
  * - Loop: Infinite ($D0) or Finite ($D1-$D7) loop bounds and repeat count.
  */
 export function createPlaybackDialogController(
   dialog: HTMLDialogElement,
   store: SongStore,
-  auditioner: NoteAuditioner,
-  onStopPlaybackForPreview: () => void,
 ): PlaybackDialogController {
   const form = dialog.querySelector<HTMLFormElement>('[data-playback-form]')!;
   const titleEl = dialog.querySelector<HTMLElement>('[data-pb-dialog-title]')!;
@@ -330,23 +328,7 @@ export function createPlaybackDialogController(
         validateCurrentEvent();
       });
 
-      const previewBtn = document.createElement('button');
-      previewBtn.type = 'button';
-      previewBtn.className = 'btn btn-xs tempo-preview-btn';
-      previewBtn.textContent = '\u25b6';
-      previewBtn.title = `Preview ${m.actualBpm.toFixed(1)} BPM metronome (${m.beatFrames}f beat)`;
-      previewBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        selectedTempoIndex = m.tempoIndex;
-        selectedBeatFrames = m.beatFrames;
-        renderMatches();
-        updateSummaryAndTableStrip();
-        validateCurrentEvent();
-        onStopPlaybackForPreview();
-        void auditioner.playMetronomePreview(m.beatFrames, Math.max(1, Math.min(8, beatsPerBar)));
-      });
-
-      row.append(selectPart, previewBtn);
+      row.append(selectPart);
       matchListEl.appendChild(row);
     }
 
@@ -439,12 +421,7 @@ export function createPlaybackDialogController(
   }
 
   cancelBtn.addEventListener('click', () => {
-    auditioner.stop();
     dialog.close();
-  });
-
-  dialog.addEventListener('close', () => {
-    auditioner.stop();
   });
 
   deleteBtn.addEventListener('click', () => {

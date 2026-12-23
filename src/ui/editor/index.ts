@@ -310,16 +310,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   // Playback Event Dialog controller (Tempo BPM calculator + Infinite/Finite Loops)
   const playbackDialogEl = container.querySelector<HTMLDialogElement>('[data-playback-dialog]')!;
-  const playbackDialog = createPlaybackDialogController(
-    playbackDialogEl,
-    store,
-    auditioner,
-    () => {
-      if (transport.getState().status === 'playing') {
-        transport.pause();
-      }
-    },
-  );
+  const playbackDialog = createPlaybackDialogController(playbackDialogEl, store);
 
   // Dedicated Envelope Event Dialog controller (Sq1 / Sq2)
   const envelopeDialogEl = container.querySelector<HTMLDialogElement>('[data-envelope-dialog]')!;
