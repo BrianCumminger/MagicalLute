@@ -85,6 +85,7 @@ import {
 } from '../../model/index.ts';
 import type { PlaybackTransport, TransportState } from '../../transport/index.ts';
 import { CHANNELS, type ChannelId } from '../../types/index.ts';
+import { saveExportFile } from '../file-save.ts';
 import { mountTemplate } from '../template.ts';
 import { APP_VERSION } from '../../version.ts';
 import aboutHtml from './about.html?raw';
@@ -1127,14 +1128,25 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   saveJsonBtn.addEventListener('click', () => {
     const song = getSong();
-    const blob = new Blob([serializeSong(song)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeName = (song.title || 'ff1-song').replace(/[^a-z0-9_-]+/gi, '_').toLowerCase();
-    a.href = url;
-    a.download = `${safeName}.ff1song.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const fileName = `${safeName}.ff1song.json`;
+    const bytes = new TextEncoder().encode(serializeSong(song));
+    void saveExportFile({
+      fileName,
+      mimeType: 'application/json',
+      bytes,
+      filterName: 'MagicalLute Song',
+      extensions: ['json'],
+    })
+      .then((res) => {
+        if (!res.saved) return;
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = `Saved ${res.savedPath ?? fileName}`;
+      })
+      .catch((err: unknown) => {
+        statusEl.classList.add('is-error');
+        statusEl.textContent = `Save error: ${err instanceof Error ? err.message : String(err)}`;
+      });
   });
 
   loadJsonBtn.addEventListener('click', () => {
@@ -1675,16 +1687,6 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   wavUseMixCheck.addEventListener('change', refreshWavDialog);
   wavCancelBtn.addEventListener('click', () => wavDialog.close());
 
-  function triggerAudioDownload(bytes: Uint8Array, mimeType: string, fileName: string): void {
-    const blob = new Blob([bytes.slice().buffer], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
   wavForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const opts = readWavDialogOptions();
@@ -1696,47 +1698,56 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       .replace(/[^a-z0-9_-]+/gi, '_')
       .toLowerCase();
 
-    if (fmt === 'wav') {
-      try {
-        const result = renderSongToWav(song, opts);
-        triggerAudioDownload(result.wavBytes, 'audio/wav', `${safeName}.wav`);
-        wavDialog.close();
-        statusEl.classList.remove('is-error');
-        statusEl.textContent = `Exported ${safeName}.wav (${formatWavSeconds(result.totalSeconds)}, ${formatByteSize(result.wavBytes.length)})`;
-      } catch (err) {
-        wavWarningEl.textContent = err instanceof Error ? err.message : String(err);
-        wavWarningEl.hidden = false;
-      }
-      return;
-    }
-
     wavSubmitBtn.disabled = true;
-    wavSubmitBtn.textContent = 'Encoding\u2026';
+    wavSubmitBtn.textContent = fmt === 'wav' ? 'Exporting\u2026' : 'Encoding\u2026';
 
-    const encodePromise =
-      fmt === 'ogg'
-        ? renderSongToOgg(song, { ...opts, vbrQuality: readSelectedOggQuality() }).then((res) => ({
-            bytes: res.oggBytes,
-            mimeType: 'audio/ogg',
-            fileName: `${safeName}.ogg`,
-            totalSeconds: res.totalSeconds,
-          }))
-        : renderSongToMp3(song, {
-            ...opts,
-            bitrateKbps: (Number.parseInt(wavBitrateSelect.value, 10) || DEFAULT_MP3_BITRATE_KBPS) as Mp3BitrateKbps,
-          }).then((res) => ({
-            bytes: res.mp3Bytes,
-            mimeType: 'audio/mpeg',
-            fileName: `${safeName}.mp3`,
-            totalSeconds: res.totalSeconds,
-          }));
+    const renderPromise =
+      fmt === 'wav'
+        ? Promise.resolve().then(() => {
+            const res = renderSongToWav(song, opts);
+            return {
+              bytes: res.wavBytes,
+              mimeType: 'audio/wav',
+              fileName: `${safeName}.wav`,
+              filterName: 'WAV Audio',
+              extensions: ['wav'] as readonly string[],
+              totalSeconds: res.totalSeconds,
+            };
+          })
+        : fmt === 'ogg'
+          ? renderSongToOgg(song, { ...opts, vbrQuality: readSelectedOggQuality() }).then((res) => ({
+              bytes: res.oggBytes,
+              mimeType: 'audio/ogg',
+              fileName: `${safeName}.ogg`,
+              filterName: 'OGG Vorbis Audio',
+              extensions: ['ogg'] as readonly string[],
+              totalSeconds: res.totalSeconds,
+            }))
+          : renderSongToMp3(song, {
+              ...opts,
+              bitrateKbps: (Number.parseInt(wavBitrateSelect.value, 10) || DEFAULT_MP3_BITRATE_KBPS) as Mp3BitrateKbps,
+            }).then((res) => ({
+              bytes: res.mp3Bytes,
+              mimeType: 'audio/mpeg',
+              fileName: `${safeName}.mp3`,
+              filterName: 'MP3 Audio',
+              extensions: ['mp3'] as readonly string[],
+              totalSeconds: res.totalSeconds,
+            }));
 
-    void encodePromise
-      .then((result) => {
-        triggerAudioDownload(result.bytes, result.mimeType, result.fileName);
+    void renderPromise
+      .then(async (result) => {
+        const saved = await saveExportFile({
+          fileName: result.fileName,
+          mimeType: result.mimeType,
+          bytes: result.bytes,
+          filterName: result.filterName,
+          extensions: result.extensions,
+        });
+        if (!saved.saved) return;
         wavDialog.close();
         statusEl.classList.remove('is-error');
-        statusEl.textContent = `Exported ${result.fileName} (${formatWavSeconds(result.totalSeconds)}, ${formatByteSize(result.bytes.length)})`;
+        statusEl.textContent = `Exported ${saved.savedPath ?? result.fileName} (${formatWavSeconds(result.totalSeconds)}, ${formatByteSize(result.bytes.length)})`;
       })
       .catch((err: unknown) => {
         wavWarningEl.textContent = err instanceof Error ? err.message : String(err);
@@ -1779,27 +1790,36 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   romDownloadBtn.addEventListener('click', () => {
     if (!cachedBaseRom) return;
-    try {
-      const song = getSong();
-      const result = patchFf1RomWithSong(cachedBaseRom.bytes, song, { optimize: true });
-      const blob = new Blob([result.patchedRom.slice().buffer], {
-        type: 'application/octet-stream',
+    romDownloadBtn.disabled = true;
+    const baseBytes = cachedBaseRom.bytes;
+    void Promise.resolve()
+      .then(async () => {
+        const song = getSong();
+        const result = patchFf1RomWithSong(baseBytes, song, { optimize: true });
+        const safeName = (song.title || 'ff1-custom-music')
+          .replace(/[^a-z0-9_-]+/gi, '_')
+          .toLowerCase();
+        const fileName = `${safeName}.nes`;
+        const saved = await saveExportFile({
+          fileName,
+          mimeType: 'application/octet-stream',
+          bytes: result.patchedRom,
+          filterName: 'NES ROM',
+          extensions: ['nes'],
+        });
+        if (!saved.saved) return;
+        romDialog.close();
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = `Saved patched ROM to ${saved.savedPath ?? fileName}`;
+      })
+      .catch((err: unknown) => {
+        romStatusEl.hidden = false;
+        romStatusEl.classList.add('is-error');
+        romStatusEl.textContent = err instanceof Error ? err.message : String(err);
+      })
+      .finally(() => {
+        romDownloadBtn.disabled = !cachedBaseRom;
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const safeName = (song.title || 'ff1-custom-music')
-        .replace(/[^a-z0-9_-]+/gi, '_')
-        .toLowerCase();
-      a.href = url;
-      a.download = `${safeName}.nes`;
-      a.click();
-      URL.revokeObjectURL(url);
-      romDialog.close();
-    } catch (err) {
-      romStatusEl.hidden = false;
-      romStatusEl.classList.add('is-error');
-      romStatusEl.textContent = err instanceof Error ? err.message : String(err);
-    }
   });
 
   function onDocumentMouseDown(e: MouseEvent): void {
