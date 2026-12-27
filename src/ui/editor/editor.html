@@ -43,6 +43,10 @@
               data-utility-action="write-ff1-rom">
               Write to FF1 ROM&hellip;
             </button>
+            <button type="button" class="btn btn-ghost dropdown-item" role="menuitem"
+              data-utility-action="export-wav">
+              Export Audio&hellip;
+            </button>
           </div>
         </div>
         <button type="button" class="btn btn-sm btn-help" data-action="open-help" title="About &amp; Keyboard Shortcuts"
@@ -800,5 +804,76 @@
         <button type="button" class="btn btn-sm btn-primary" data-licenses-close>Close</button>
       </div>
     </div>
+  </dialog>
+
+  <!-- Modal 9: Export Song to Audio (WAV / MP3 / OGG) -->
+  <dialog class="ui-surface daw-dialog" data-wav-dialog>
+    <form method="dialog" class="dialog-form" data-wav-form>
+      <h3>Export Audio</h3>
+      <p class="panel-desc" data-wav-desc></p>
+      <div class="dialog-body">
+        <div class="dialog-row">
+          <label class="dialog-field">
+            <span>Format</span>
+            <select class="ui-field field-select" data-wav-format>
+              <option value="wav" selected>WAV (16-bit PCM)</option>
+              <option value="mp3">MP3 (LAME)</option>
+              <option value="ogg">OGG (Vorbis)</option>
+            </select>
+          </label>
+          <label class="dialog-field" data-wav-bitrate-wrap hidden>
+            <span>Bitrate</span>
+            <select class="ui-field field-select" data-wav-bitrate>
+              <option value="96">96 kbps</option>
+              <option value="128">128 kbps</option>
+              <option value="160">160 kbps</option>
+              <option value="192" selected>192 kbps</option>
+              <option value="256">256 kbps</option>
+              <option value="320">320 kbps</option>
+            </select>
+          </label>
+          <label class="dialog-field" data-wav-ogg-quality-wrap hidden>
+            <span>Quality (VBR)</span>
+            <select class="ui-field field-select" data-wav-ogg-quality>
+              <option value="0">q0 (~45 kbps)</option>
+              <option value="2">q2 (~65 kbps)</option>
+              <option value="4" selected>q4 (~90 kbps)</option>
+              <option value="6">q6 (~125 kbps)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="dialog-row" data-wav-loop-section hidden>
+          <label class="dialog-field">
+            <span>Loop Count</span>
+            <input type="number" min="1" max="20" step="1" value="1" class="ui-field field-sm" data-wav-loops />
+          </label>
+          <label class="dialog-field">
+            <span>Fadeout (seconds)</span>
+            <input type="number" min="0" max="60" step="0.5" value="10" class="ui-field field-sm" data-wav-fadeout />
+          </label>
+        </div>
+
+        <div class="dialog-row" data-wav-finite-section hidden>
+          <label class="dialog-field">
+            <span>Tail after end (seconds)</span>
+            <input type="number" min="0" max="30" step="0.5" value="3" class="ui-field field-sm" data-wav-tail />
+          </label>
+        </div>
+
+        <label class="inline-check">
+          <input type="checkbox" data-wav-use-mix />
+          <span>Respect current channel On / Dim / Off mix</span>
+        </label>
+
+        <div class="tempo-summary" data-wav-summary></div>
+      </div>
+      <div class="dialog-actions">
+        <span class="dialog-spacer"></span>
+        <button type="button" class="btn btn-sm" data-wav-cancel>Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary" data-wav-submit>Export .wav</button>
+      </div>
+    </form>
+    <div class="ui-surface status-box is-error dialog-warning-pane" data-wav-warning hidden></div>
   </dialog>
 </div>

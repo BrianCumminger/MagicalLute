@@ -115,6 +115,32 @@ export {
 } from './rom-patcher.ts';
 
 export {
+  DEFAULT_MP3_BITRATE_KBPS,
+  DEFAULT_OGG_VBR_QUALITY,
+  DEFAULT_WAV_FADEOUT_SECONDS,
+  DEFAULT_WAV_FINITE_TAIL_SECONDS,
+  DEFAULT_WAV_LOOP_COUNT,
+  DEFAULT_WAV_SAMPLE_RATE,
+  WavExportError,
+  encodeMonoPcm16Wav,
+  estimateMp3Bytes,
+  estimateOggBytes,
+  estimateWavExportTiming,
+  renderSongToMp3,
+  renderSongToOgg,
+  renderSongToWav,
+  type Mp3BitrateKbps,
+  type Mp3ExportOptions,
+  type Mp3ExportResult,
+  type OggExportOptions,
+  type OggExportResult,
+  type OggVbrQuality,
+  type WavExportOptions,
+  type WavExportResult,
+  type WavTimingEstimate,
+} from './wav-exporter.ts';
+
+export {
   DEFAULT_STORAGE_KEY,
   SILENT_LOOP_HEX_AT_ZERO,
   SongParseError,

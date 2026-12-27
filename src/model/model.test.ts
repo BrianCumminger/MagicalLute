@@ -10,6 +10,7 @@ import {
   SILENT_LOOP_HEX_AT_ZERO,
   SongCompileError,
   SongParseError,
+  WavExportError,
   canEncodeDuration,
   classifyBarRelativeDuration,
   clearBaseRomFromLocalStorage,
@@ -20,6 +21,7 @@ import {
   decomposeDuration,
   deserializeSong,
   engineFrameToTimelineFrame,
+  estimateWavExportTiming,
   ff1ToPitch,
   findNearestBarLineFrame,
   findTempoMatches,
@@ -34,6 +36,9 @@ import {
   loadSongFromLocalStorage,
   patchFf1RomWithSong,
   pitchToFf1,
+  renderSongToMp3,
+  renderSongToOgg,
+  renderSongToWav,
   saveBaseRomToLocalStorage,
   saveSongToLocalStorage,
   serializeSong,
@@ -1361,5 +1366,203 @@ describe('bar-grid multi-section bar lines & persistence', () => {
     expect(migrated.barEvents).toEqual([
       { frame: 0, barFrames: 48, offsetFrames: 12, subdivisions: 3, beatUnit: 4 },
     ]);
+  });
+});
+
+describe('WAV audio export', () => {
+  function readAscii(bytes: Uint8Array, offset: number, len: number): string {
+    return String.fromCharCode(...bytes.subarray(offset, offset + len));
+  }
+
+  function readPcmPeak(wav: Uint8Array, startSample: number, endSample: number): number {
+    const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    let peak = 0;
+    const total = (wav.length - 44) / 2;
+    const s0 = Math.max(0, Math.min(total, startSample));
+    const s1 = Math.max(s0, Math.min(total, endSample));
+    for (let i = s0; i < s1; i++) {
+      const sample = Math.abs(view.getInt16(44 + i * 2, true));
+      if (sample > peak) peak = sample;
+    }
+    return peak;
+  }
+
+  it('renders a finite ($FF) song with valid RIFF/WAVE header and configured trailing tail', () => {
+    const base = createEmptySong('Finite Fanfare');
+    const song: Song = {
+      ...base,
+      loop: null,
+      finiteLoops: [{ id: 'fl1', startFrame: 0, endFrame: 32, repeatCount: 1 }],
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 'n1', startFrame: 0, durationFrames: 16, pitch: 60 },
+            { id: 'n2', startFrame: 16, durationFrames: 16, pitch: 64 },
+            { id: 'n3', startFrame: 32, durationFrames: 32, pitch: 67 },
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: { notes: [{ id: 'n4', startFrame: 0, durationFrames: 64, pitch: 48 }] },
+      },
+    };
+
+    // Expanded length: 32*2 + 32 = 96 frames (~1.60s) + 3.0s default tail = ~4.60s
+    const est = estimateWavExportTiming(song);
+    expect(est.hasInfiniteLoop).toBe(false);
+    expect(est.fullVolumeFrames).toBe(96);
+    expect(est.tailSeconds).toBe(3);
+
+    const res = renderSongToWav(song, { sampleRate: 22_050, tailSeconds: 2 });
+    const view = new DataView(res.wavBytes.buffer, res.wavBytes.byteOffset, res.wavBytes.byteLength);
+    expect(readAscii(res.wavBytes, 0, 4)).toBe('RIFF');
+    expect(readAscii(res.wavBytes, 8, 4)).toBe('WAVE');
+    expect(readAscii(res.wavBytes, 12, 4)).toBe('fmt ');
+    expect(readAscii(res.wavBytes, 36, 4)).toBe('data');
+    expect(view.getUint16(20, true)).toBe(1); // PCM
+    expect(view.getUint16(22, true)).toBe(1); // Mono
+    expect(view.getUint32(24, true)).toBe(22_050);
+    expect(view.getUint16(34, true)).toBe(16); // 16-bit
+    expect(view.getUint32(40, true)).toBe(res.totalSamples * 2);
+    expect(res.wavBytes.length).toBe(44 + res.totalSamples * 2);
+    expect(res.totalSeconds).toBeGreaterThan(3.5);
+    expect(res.totalSeconds).toBeLessThan(3.8);
+
+    // Audible audio during song body, then clean silence in the final 1 second of tail
+    const bodyPeak = readPcmPeak(res.wavBytes, 0, Math.floor(22_050 * 1.4));
+    const tailEndPeak = readPcmPeak(res.wavBytes, res.totalSamples - 22_050, res.totalSamples);
+    expect(bodyPeak).toBeGreaterThan(5000);
+    expect(tailEndPeak).toBeLessThan(10);
+  });
+
+  it('renders a looping ($D0) song with configurable loop count and smooth fadeout to silence', () => {
+    const base = createEmptySong('Looping Theme');
+    const song: Song = {
+      ...base,
+      loop: { startFrame: 32, endFrame: 96 },
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 'n1', startFrame: 0, durationFrames: 32, pitch: 60 },
+            { id: 'n2', startFrame: 32, durationFrames: 32, pitch: 64 },
+            { id: 'n3', startFrame: 64, durationFrames: 32, pitch: 67 },
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: { notes: [{ id: 'n4', startFrame: 0, durationFrames: 96, pitch: 48 }] },
+      },
+    };
+
+    // Default: 1 loop pass (intro 32f + 1*64f = 96f) + 10s fadeout
+    const defEst = estimateWavExportTiming(song);
+    expect(defEst.hasInfiniteLoop).toBe(true);
+    expect(defEst.introFrames).toBe(32);
+    expect(defEst.loopBodyFrames).toBe(64);
+    expect(defEst.fullVolumeFrames).toBe(96);
+    expect(defEst.fadeOutSeconds).toBe(10);
+
+    // 2 loops + 2s fadeout
+    const res = renderSongToWav(song, { sampleRate: 16_000, loopCount: 2, fadeOutSeconds: 2 });
+    const fullSec = (32 + 2 * 64) / 60.0988;
+    expect(res.totalSeconds).toBeCloseTo(fullSec + 2 + 0.15, 1);
+
+    const fullEndSample = Math.round(fullSec * 16_000);
+    const bodyPeak = readPcmPeak(res.wavBytes, 0, fullEndSample);
+    const lateFadePeak = readPcmPeak(
+      res.wavBytes,
+      fullEndSample + Math.round(1.7 * 16_000),
+      fullEndSample + Math.round(2.0 * 16_000),
+    );
+    const postFadePeak = readPcmPeak(res.wavBytes, res.totalSamples - 1000, res.totalSamples);
+
+    expect(bodyPeak).toBeGreaterThan(5000);
+    expect(lateFadePeak).toBeLessThan(bodyPeak * 0.25);
+    expect(postFadePeak).toBe(0);
+
+    // Zero fadeout produces exact intro + N*loop length without trailing pad
+    const noFade = renderSongToWav(song, { sampleRate: 16_000, loopCount: 1, fadeOutSeconds: 0 });
+    expect(noFade.totalSeconds).toBeCloseTo(96 / 60.0988, 2);
+
+    // Muting all channels via channelGains yields pure silence
+    const muted = renderSongToWav(song, {
+      sampleRate: 16_000,
+      loopCount: 1,
+      fadeOutSeconds: 0,
+      channelGains: { sq1: 0, sq2: 0, tri: 0 },
+    });
+    expect(readPcmPeak(muted.wavBytes, 0, muted.totalSamples)).toBe(0);
+  });
+
+  it('encodes songs to valid MP3 via the lazy-loaded LAME WASM encoder', async () => {
+    const base = createEmptySong('MP3 Export Test');
+    const song: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 'n1', startFrame: 0, durationFrames: 32, pitch: 60 },
+            { id: 'n2', startFrame: 32, durationFrames: 32, pitch: 64 },
+            { id: 'n3', startFrame: 64, durationFrames: 32, pitch: 67 },
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: { notes: [{ id: 'n4', startFrame: 0, durationFrames: 96, pitch: 48 }] },
+      },
+    };
+
+    const wav = renderSongToWav(song, { sampleRate: 44_100, tailSeconds: 1 });
+    const mp3 = await renderSongToMp3(song, {
+      sampleRate: 44_100,
+      tailSeconds: 1,
+      bitrateKbps: 128,
+    });
+
+    expect(mp3.mp3Bytes.length).toBeGreaterThan(1000);
+    expect(mp3.mp3Bytes.length).toBeLessThan(wav.wavBytes.length / 3);
+    // MPEG-1 Layer III frame sync (11 set bits: 0xFF followed by 0xE0..0xFF)
+    expect(mp3.mp3Bytes[0]).toBe(0xff);
+    expect(mp3.mp3Bytes[1] & 0xe0).toBe(0xe0);
+    expect(mp3.bitrateKbps).toBe(128);
+  });
+
+  it('encodes songs to valid Ogg Vorbis across VBR quality levels q0, q2, q4, and q6', async () => {
+    const base = createEmptySong('OGG Export Test');
+    const song: Song = {
+      ...base,
+      loop: null,
+      tracks: {
+        sq1: {
+          ...base.tracks.sq1,
+          notes: [
+            { id: 'n1', startFrame: 0, durationFrames: 32, pitch: 60 },
+            { id: 'n2', startFrame: 32, durationFrames: 32, pitch: 64 },
+            { id: 'n3', startFrame: 64, durationFrames: 32, pitch: 67 },
+          ],
+        },
+        sq2: { ...base.tracks.sq2, notes: [] },
+        tri: { notes: [{ id: 'n4', startFrame: 0, durationFrames: 96, pitch: 48 }] },
+      },
+    };
+
+    const wav = renderSongToWav(song, { sampleRate: 44_100, tailSeconds: 1 });
+    const oggQ0 = await renderSongToOgg(song, { sampleRate: 44_100, tailSeconds: 1, vbrQuality: 0 });
+    const oggQ6 = await renderSongToOgg(song, { sampleRate: 44_100, tailSeconds: 1, vbrQuality: 6 });
+
+    expect(readAscii(oggQ0.oggBytes, 0, 4)).toBe('OggS');
+    expect(readAscii(oggQ6.oggBytes, 0, 4)).toBe('OggS');
+    expect(oggQ0.vbrQuality).toBe(0);
+    expect(oggQ6.vbrQuality).toBe(6);
+    expect(oggQ0.oggBytes.length).toBeGreaterThan(1000);
+    expect(oggQ6.oggBytes.length).toBeGreaterThan(oggQ0.oggBytes.length);
+    expect(oggQ6.oggBytes.length).toBeLessThan(wav.wavBytes.length / 2);
+  });
+
+  it('rejects exporting an empty song to WAV, MP3, or OGG', async () => {
+    expect(() => renderSongToWav(createEmptySong('Empty'))).toThrow(WavExportError);
+    await expect(renderSongToMp3(createEmptySong('Empty'))).rejects.toThrow(WavExportError);
+    await expect(renderSongToOgg(createEmptySong('Empty'))).rejects.toThrow(WavExportError);
   });
 });

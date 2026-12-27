@@ -20,5 +20,8 @@
     "typescript": "~7.0.2",
     "vite": "^8.4.3",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "wasm-media-encoders": "^0.7.0"
   }
 }

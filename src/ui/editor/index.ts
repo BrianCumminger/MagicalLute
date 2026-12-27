@@ -37,6 +37,11 @@ import {
 } from '../../memory/index.ts';
 import {
   CHANNEL_PITCH_RANGE,
+  DEFAULT_MP3_BITRATE_KBPS,
+  DEFAULT_OGG_VBR_QUALITY,
+  DEFAULT_WAV_FADEOUT_SECONDS,
+  DEFAULT_WAV_FINITE_TAIL_SECONDS,
+  DEFAULT_WAV_LOOP_COUNT,
   SongCompileError,
   classifyBarRelativeDuration,
   clearBaseRomFromLocalStorage,
@@ -45,6 +50,9 @@ import {
   decompileTracks,
   deserializeSong,
   engineFrameToTimelineFrame,
+  estimateMp3Bytes,
+  estimateOggBytes,
+  estimateWavExportTiming,
   findNearestBarLineFrame,
   formatPitchName,
   getBarSectionAtFrame,
@@ -55,6 +63,9 @@ import {
   isValidInsertFrame,
   loadBaseRomFromLocalStorage,
   patchFf1RomWithSong,
+  renderSongToMp3,
+  renderSongToOgg,
+  renderSongToWav,
   saveBaseRomToLocalStorage,
   serializeSong,
   snapFrameToBarGrid,
@@ -64,10 +75,13 @@ import {
   timelineFrameToEngineFrame,
   type ChannelMode,
   type CompiledSong,
+  type Mp3BitrateKbps,
+  type OggVbrQuality,
   type Song,
   type SongNote,
   type SquareChannelId,
   type StoredBaseRom,
+  type WavExportOptions,
 } from '../../model/index.ts';
 import type { PlaybackTransport, TransportState } from '../../transport/index.ts';
 import { CHANNELS, type ChannelId } from '../../types/index.ts';
@@ -384,6 +398,26 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const insSilSubmitBtn = insertSilenceDialog.querySelector<HTMLButtonElement>('[data-ins-sil-submit]')!;
   const insSilWarningEl = insertSilenceDialog.querySelector<HTMLElement>('[data-ins-sil-warning]')!;
 
+  // Export Audio (WAV / MP3 / OGG) Dialog
+  const wavDialog = container.querySelector<HTMLDialogElement>('[data-wav-dialog]')!;
+  const wavForm = wavDialog.querySelector<HTMLFormElement>('[data-wav-form]')!;
+  const wavDescEl = wavDialog.querySelector<HTMLElement>('[data-wav-desc]')!;
+  const wavFormatSelect = wavDialog.querySelector<HTMLSelectElement>('[data-wav-format]')!;
+  const wavBitrateWrap = wavDialog.querySelector<HTMLElement>('[data-wav-bitrate-wrap]')!;
+  const wavBitrateSelect = wavDialog.querySelector<HTMLSelectElement>('[data-wav-bitrate]')!;
+  const wavOggQualityWrap = wavDialog.querySelector<HTMLElement>('[data-wav-ogg-quality-wrap]')!;
+  const wavOggQualitySelect = wavDialog.querySelector<HTMLSelectElement>('[data-wav-ogg-quality]')!;
+  const wavLoopSection = wavDialog.querySelector<HTMLElement>('[data-wav-loop-section]')!;
+  const wavLoopsInput = wavDialog.querySelector<HTMLInputElement>('[data-wav-loops]')!;
+  const wavFadeoutInput = wavDialog.querySelector<HTMLInputElement>('[data-wav-fadeout]')!;
+  const wavFiniteSection = wavDialog.querySelector<HTMLElement>('[data-wav-finite-section]')!;
+  const wavTailInput = wavDialog.querySelector<HTMLInputElement>('[data-wav-tail]')!;
+  const wavUseMixCheck = wavDialog.querySelector<HTMLInputElement>('[data-wav-use-mix]')!;
+  const wavSummaryEl = wavDialog.querySelector<HTMLElement>('[data-wav-summary]')!;
+  const wavCancelBtn = wavDialog.querySelector<HTMLButtonElement>('[data-wav-cancel]')!;
+  const wavSubmitBtn = wavDialog.querySelector<HTMLButtonElement>('[data-wav-submit]')!;
+  const wavWarningEl = wavDialog.querySelector<HTMLElement>('[data-wav-warning]')!;
+
   // UI view state
   let activeTool: EditorTool = 'insert';
   let activeChannel: ChannelId = 'sq1';
@@ -497,7 +531,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
       romDialog.open ||
       helpDialog.open ||
       licensesDialog.open ||
-      insertSilenceDialog.open
+      insertSilenceDialog.open ||
+      wavDialog.open
     );
   }
 
@@ -1450,9 +1485,268 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
         clearHoverState();
         refreshRomDialog();
         romDialog.showModal();
+      } else if (action === 'export-wav') {
+        clearHoverState();
+        wavLoopsInput.value = String(DEFAULT_WAV_LOOP_COUNT);
+        wavFadeoutInput.value = String(DEFAULT_WAV_FADEOUT_SECONDS);
+        wavTailInput.value = String(DEFAULT_WAV_FINITE_TAIL_SECONDS);
+        wavBitrateSelect.value = String(DEFAULT_MP3_BITRATE_KBPS);
+        wavOggQualitySelect.value = String(DEFAULT_OGG_VBR_QUALITY);
+        wavUseMixCheck.checked = false;
+        refreshWavDialog();
+        wavDialog.showModal();
       }
     });
   }
+
+  function formatWavSeconds(sec: number): string {
+    if (sec >= 60) {
+      const mins = Math.floor(sec / 60);
+      const rem = sec - mins * 60;
+      return `${mins}:${rem.toFixed(1).padStart(4, '0')}`;
+    }
+    return `${sec.toFixed(1)}s`;
+  }
+
+  function formatByteSize(bytes: number): string {
+    if (bytes >= 1024 * 1024) {
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+
+  function readWavDialogOptions(): WavExportOptions | null {
+    wavLoopsInput.classList.remove('is-invalid');
+    wavFadeoutInput.classList.remove('is-invalid');
+    wavTailInput.classList.remove('is-invalid');
+    wavWarningEl.hidden = true;
+    wavSubmitBtn.disabled = false;
+
+    const song = getSong();
+    const isLooping = song.loop !== null;
+
+    wavLoopSection.hidden = !isLooping;
+    wavFiniteSection.hidden = isLooping;
+    wavDescEl.textContent = isLooping
+      ? 'This song has a $D0 infinite loop. Choose how many full loop passes to play before fading out.'
+      : 'This song plays through once and stops ($FF). Choose how much tail time to render after the final note event.';
+
+    const hasAnyNotes = CHANNELS.some((ch) => song.tracks[ch].notes.length > 0);
+    if (!hasAnyNotes) {
+      wavSummaryEl.textContent = '';
+      wavWarningEl.textContent = 'Cannot export an empty song — add at least one note first.';
+      wavWarningEl.hidden = false;
+      wavSubmitBtn.disabled = true;
+      return null;
+    }
+
+    const snap = store.getSnapshot();
+    if (snap.compileError) {
+      wavSummaryEl.textContent = '';
+      wavWarningEl.textContent = `Cannot export while song has a compile error: ${snap.compileError}`;
+      wavWarningEl.hidden = false;
+      wavSubmitBtn.disabled = true;
+      return null;
+    }
+
+    let loopCount = DEFAULT_WAV_LOOP_COUNT;
+    let fadeOutSeconds = DEFAULT_WAV_FADEOUT_SECONDS;
+    let tailSeconds = DEFAULT_WAV_FINITE_TAIL_SECONDS;
+
+    if (isLooping) {
+      const rawLoops = wavLoopsInput.value.trim();
+      const parsedLoops = Number.parseInt(rawLoops, 10);
+      if (!/^\d+$/.test(rawLoops) || !Number.isFinite(parsedLoops) || parsedLoops < 1 || parsedLoops > 20) {
+        wavLoopsInput.classList.add('is-invalid');
+        wavSummaryEl.textContent = '';
+        wavWarningEl.textContent = 'Loop Count must be an integer between 1 and 20.';
+        wavWarningEl.hidden = false;
+        wavSubmitBtn.disabled = true;
+        return null;
+      }
+      loopCount = parsedLoops;
+
+      const rawFade = wavFadeoutInput.value.trim();
+      const parsedFade = Number.parseFloat(rawFade);
+      if (rawFade.length === 0 || !Number.isFinite(parsedFade) || parsedFade < 0 || parsedFade > 60) {
+        wavFadeoutInput.classList.add('is-invalid');
+        wavSummaryEl.textContent = '';
+        wavWarningEl.textContent = 'Fadeout length must be between 0 and 60 seconds.';
+        wavWarningEl.hidden = false;
+        wavSubmitBtn.disabled = true;
+        return null;
+      }
+      fadeOutSeconds = parsedFade;
+    } else {
+      const rawTail = wavTailInput.value.trim();
+      const parsedTail = Number.parseFloat(rawTail);
+      if (rawTail.length === 0 || !Number.isFinite(parsedTail) || parsedTail < 0 || parsedTail > 30) {
+        wavTailInput.classList.add('is-invalid');
+        wavSummaryEl.textContent = '';
+        wavWarningEl.textContent = 'Tail length must be between 0 and 30 seconds.';
+        wavWarningEl.hidden = false;
+        wavSubmitBtn.disabled = true;
+        return null;
+      }
+      tailSeconds = parsedTail;
+    }
+
+    const channelGains = wavUseMixCheck.checked
+      ? {
+          sq1: CHANNEL_MODE_GAIN[song.channelModes.sq1],
+          sq2: CHANNEL_MODE_GAIN[song.channelModes.sq2],
+          tri: CHANNEL_MODE_GAIN[song.channelModes.tri],
+        }
+      : undefined;
+
+    return {
+      loopCount,
+      fadeOutSeconds,
+      tailSeconds,
+      ...(channelGains ? { channelGains } : {}),
+    };
+  }
+
+  function getExportSubmitLabel(fmt: string): string {
+    if (fmt === 'mp3') return 'Export .mp3';
+    if (fmt === 'ogg') return 'Export .ogg';
+    return 'Export .wav';
+  }
+
+  function readSelectedOggQuality(): OggVbrQuality {
+    const parsed = Number.parseInt(wavOggQualitySelect.value, 10);
+    if (parsed === 0 || parsed === 2 || parsed === 4 || parsed === 6) {
+      return parsed;
+    }
+    return DEFAULT_OGG_VBR_QUALITY;
+  }
+
+  function refreshWavDialog(): void {
+    const fmt = wavFormatSelect.value;
+    const isMp3 = fmt === 'mp3';
+    const isOgg = fmt === 'ogg';
+    wavBitrateWrap.hidden = !isMp3;
+    wavOggQualityWrap.hidden = !isOgg;
+    wavSubmitBtn.textContent = getExportSubmitLabel(fmt);
+
+    const opts = readWavDialogOptions();
+    if (!opts) return;
+
+    const song = getSong();
+    const est = estimateWavExportTiming(song, opts);
+    const bitrate = (Number.parseInt(wavBitrateSelect.value, 10) || DEFAULT_MP3_BITRATE_KBPS) as Mp3BitrateKbps;
+    const oggQ = readSelectedOggQuality();
+    const estBytes = isMp3
+      ? estimateMp3Bytes(est.totalSeconds, bitrate)
+      : isOgg
+        ? estimateOggBytes(est.totalSeconds, oggQ)
+        : est.estimatedBytes;
+    const sizeText = formatByteSize(estBytes);
+    const formatTag = isMp3
+      ? `44.1 kHz ${bitrate} kbps mono MP3`
+      : isOgg
+        ? `44.1 kHz q${oggQ} VBR mono OGG`
+        : '44.1 kHz 16-bit mono WAV';
+
+    if (est.hasInfiniteLoop) {
+      const parts: string[] = [];
+      if (est.introFrames > 0) {
+        parts.push(`Intro ${formatWavSeconds(est.introSeconds)}`);
+      }
+      parts.push(`${opts.loopCount}\u00d7 Loop (${formatWavSeconds(est.loopBodySeconds)})`);
+      if (est.fadeOutSeconds > 0) {
+        parts.push(`${est.fadeOutSeconds.toFixed(1)}s fadeout`);
+      }
+      wavSummaryEl.textContent = `${parts.join(' + ')} = ${formatWavSeconds(est.totalSeconds)} (${formatTag}, ~${sizeText})`;
+    } else {
+      wavSummaryEl.textContent = `Song ${formatWavSeconds(est.fullVolumeSeconds)} + ${est.tailSeconds.toFixed(1)}s tail = ${formatWavSeconds(est.totalSeconds)} (${formatTag}, ~${sizeText})`;
+    }
+  }
+
+  wavFormatSelect.addEventListener('change', refreshWavDialog);
+  wavBitrateSelect.addEventListener('change', refreshWavDialog);
+  wavOggQualitySelect.addEventListener('change', refreshWavDialog);
+  wavLoopsInput.addEventListener('input', refreshWavDialog);
+  wavLoopsInput.addEventListener('change', refreshWavDialog);
+  wavFadeoutInput.addEventListener('input', refreshWavDialog);
+  wavFadeoutInput.addEventListener('change', refreshWavDialog);
+  wavTailInput.addEventListener('input', refreshWavDialog);
+  wavTailInput.addEventListener('change', refreshWavDialog);
+  wavUseMixCheck.addEventListener('change', refreshWavDialog);
+  wavCancelBtn.addEventListener('click', () => wavDialog.close());
+
+  function triggerAudioDownload(bytes: Uint8Array, mimeType: string, fileName: string): void {
+    const blob = new Blob([bytes.slice().buffer], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  wavForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const opts = readWavDialogOptions();
+    if (!opts) return;
+
+    const fmt = wavFormatSelect.value;
+    const song = getSong();
+    const safeName = (song.title || 'ff1-song')
+      .replace(/[^a-z0-9_-]+/gi, '_')
+      .toLowerCase();
+
+    if (fmt === 'wav') {
+      try {
+        const result = renderSongToWav(song, opts);
+        triggerAudioDownload(result.wavBytes, 'audio/wav', `${safeName}.wav`);
+        wavDialog.close();
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = `Exported ${safeName}.wav (${formatWavSeconds(result.totalSeconds)}, ${formatByteSize(result.wavBytes.length)})`;
+      } catch (err) {
+        wavWarningEl.textContent = err instanceof Error ? err.message : String(err);
+        wavWarningEl.hidden = false;
+      }
+      return;
+    }
+
+    wavSubmitBtn.disabled = true;
+    wavSubmitBtn.textContent = 'Encoding\u2026';
+
+    const encodePromise =
+      fmt === 'ogg'
+        ? renderSongToOgg(song, { ...opts, vbrQuality: readSelectedOggQuality() }).then((res) => ({
+            bytes: res.oggBytes,
+            mimeType: 'audio/ogg',
+            fileName: `${safeName}.ogg`,
+            totalSeconds: res.totalSeconds,
+          }))
+        : renderSongToMp3(song, {
+            ...opts,
+            bitrateKbps: (Number.parseInt(wavBitrateSelect.value, 10) || DEFAULT_MP3_BITRATE_KBPS) as Mp3BitrateKbps,
+          }).then((res) => ({
+            bytes: res.mp3Bytes,
+            mimeType: 'audio/mpeg',
+            fileName: `${safeName}.mp3`,
+            totalSeconds: res.totalSeconds,
+          }));
+
+    void encodePromise
+      .then((result) => {
+        triggerAudioDownload(result.bytes, result.mimeType, result.fileName);
+        wavDialog.close();
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = `Exported ${result.fileName} (${formatWavSeconds(result.totalSeconds)}, ${formatByteSize(result.bytes.length)})`;
+      })
+      .catch((err: unknown) => {
+        wavWarningEl.textContent = err instanceof Error ? err.message : String(err);
+        wavWarningEl.hidden = false;
+      })
+      .finally(() => {
+        wavSubmitBtn.disabled = false;
+        wavSubmitBtn.textContent = getExportSubmitLabel(wavFormatSelect.value);
+      });
+  });
 
   romPickBtn.addEventListener('click', () => {
     romFileInput.value = '';
