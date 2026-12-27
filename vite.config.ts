@@ -42,8 +42,16 @@ function formatBuildVersion(date: Date = new Date()): string {
 }
 
 export default defineConfig({
-  // Relative base path so built static files work on any subpath (e.g. GitHub Pages).
+  // Relative base path so built static files work on any subpath (e.g. GitHub Pages and Tauri).
   base: './',
+  clearScreen: false,
+  server: {
+    port: 5173,
+    strictPort: true,
+    watch: {
+      ignored: ['**/src-tauri/**'],
+    },
+  },
   define: {
     __APP_VERSION__: JSON.stringify(formatBuildVersion()),
   },
