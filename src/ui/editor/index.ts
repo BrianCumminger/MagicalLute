@@ -1,4 +1,5 @@
 import beginningIconSvg from '../../assets/icons/beginning.svg?raw';
+import copyEnvelopeIconSvg from '../../assets/icons/copy-envelope.svg?raw';
 import copyIconSvg from '../../assets/icons/copy.svg?raw';
 import endIconSvg from '../../assets/icons/end.svg?raw';
 import eraseIconSvg from '../../assets/icons/erase.svg?raw';
@@ -19,8 +20,10 @@ import {
   SongStore,
   computeMovedChannelNotes,
   computeResizedNotesMap,
+  extractSelectedEnvelopes,
   insertSilenceInSong,
   mergeMonophonicNotes,
+  type CopiedEnvelopes,
   type CopiedNote,
 } from '../../editor/index.ts';
 import { NTSC_FRAME_RATE } from '../../engine/index.ts';
@@ -200,6 +203,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   const volumeReadout = container.querySelector<HTMLElement>('[data-volume-readout]')!;
 
   const copyBtn = container.querySelector<HTMLButtonElement>('[data-action="copy"]')!;
+  const copyEnvelopesBtn = container.querySelector<HTMLButtonElement>('[data-action="copy-envelopes"]')!;
   const pasteBtn = container.querySelector<HTMLButtonElement>('[data-action="paste"]')!;
   const undoBtn = container.querySelector<HTMLButtonElement>('[data-action="undo"]')!;
   const redoBtn = container.querySelector<HTMLButtonElement>('[data-action="redo"]')!;
@@ -295,6 +299,7 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
   // Mount SVG icons for Copy / Paste, Undo / Redo, and Transport controls
   mountTemplate(copyBtn, copyIconSvg);
+  mountTemplate(copyEnvelopesBtn, copyEnvelopeIconSvg);
   mountTemplate(pasteBtn, pasteIconSvg);
   mountTemplate(undoBtn, undoIconSvg);
   mountTemplate(redoBtn, redoIconSvg);
@@ -433,7 +438,10 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   let playAnchorScrollX = 0;
   let lastTransportStatus: TransportState['status'] = 'idle';
   let selectedNoteIds = new Set<string>();
-  let noteClipboard: CopiedNote[] = [];
+  type EditorClipboard =
+    | { readonly kind: 'notes'; readonly notes: readonly CopiedNote[] }
+    | { readonly kind: 'envelopes'; readonly envelopes: CopiedEnvelopes };
+  let clipboard: EditorClipboard | null = null;
   let hoveredEraseNoteId: string | null = null;
   let hoverInsert: HoverInsertPreview | null = null;
   let marquee: SelectionMarquee | null = null;
@@ -810,11 +818,31 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   }
 
   function syncSelectionButtons(): void {
+    const song = getSong();
     const hasSelection = selectedNoteIds.size > 0;
     barFromSelBtn.disabled = !hasSelection;
     copyBtn.disabled = !hasSelection;
-    pasteBtn.disabled =
-      noteClipboard.length === 0 || getSong().channelModes[activeChannel] !== 'enabled';
+
+    const hasSelectedEnvelopes =
+      hasSelection &&
+      activeChannel !== 'tri' &&
+      extractSelectedEnvelopes(song.tracks[activeChannel], selectedNoteIds) !== null;
+    copyEnvelopesBtn.disabled = !hasSelectedEnvelopes;
+
+    const channelEnabled = song.channelModes[activeChannel] === 'enabled';
+    if (!clipboard) {
+      pasteBtn.disabled = true;
+      pasteBtn.title = 'Paste at playhead (Ctrl+V)';
+    } else if (clipboard.kind === 'notes') {
+      pasteBtn.disabled = !channelEnabled;
+      pasteBtn.title = 'Paste notes at playhead (Ctrl+V)';
+    } else {
+      pasteBtn.disabled = activeChannel === 'tri' || !channelEnabled;
+      pasteBtn.title =
+        activeChannel === 'tri'
+          ? 'Switch to Square 1 or Square 2 to paste envelopes'
+          : 'Paste envelopes at playhead (Ctrl+V)';
+    }
   }
 
   function copySelectedNotes(): void {
@@ -826,23 +854,61 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
     for (const n of notes) {
       if (n.startFrame < minStart) minStart = n.startFrame;
     }
-    noteClipboard = notes.map((n) => ({
+    const copiedNotes: CopiedNote[] = notes.map((n) => ({
       offsetFrame: n.startFrame - minStart,
       durationFrames: n.durationFrames,
       pitch: n.pitch,
     }));
+    clipboard = { kind: 'notes', notes: copiedNotes };
     syncSelectionButtons();
     statusEl.classList.remove('is-error');
-    statusEl.textContent = `Copied ${noteClipboard.length} note${noteClipboard.length === 1 ? '' : 's'} from ${CHANNEL_DISPLAY_NAME[activeChannel]}`;
+    statusEl.textContent = `Copied ${copiedNotes.length} note${copiedNotes.length === 1 ? '' : 's'} from ${CHANNEL_DISPLAY_NAME[activeChannel]}`;
   }
 
-  function pasteNotesAtPlayhead(): void {
-    if (noteClipboard.length === 0) return;
-    if (getSong().channelModes[activeChannel] !== 'enabled') return;
-    const pastedIds = store.pasteNotes(activeChannel, playheadFrame, noteClipboard);
-    if (pastedIds.length === 0) return;
-    selectedNoteIds = new Set(pastedIds);
+  function copySelectedEnvelopes(): void {
+    if (selectedNoteIds.size === 0) return;
+    if (activeChannel === 'tri') {
+      statusEl.classList.remove('is-error');
+      statusEl.textContent = 'Triangle channel does not have envelope events.';
+      return;
+    }
+    const extracted = extractSelectedEnvelopes(getSong().tracks[activeChannel], selectedNoteIds);
+    if (!extracted) {
+      statusEl.classList.remove('is-error');
+      statusEl.textContent = 'No envelope changes found in selected notes.';
+      return;
+    }
+    clipboard = { kind: 'envelopes', envelopes: extracted };
     syncSelectionButtons();
+    statusEl.classList.remove('is-error');
+    const count = extracted.events.length;
+    statusEl.textContent = `Copied ${count} envelope change${count === 1 ? '' : 's'} from ${CHANNEL_DISPLAY_NAME[activeChannel]}`;
+  }
+
+  function pasteAtPlayhead(): void {
+    if (!clipboard) return;
+    if (getSong().channelModes[activeChannel] !== 'enabled') return;
+
+    if (clipboard.kind === 'notes') {
+      const pastedIds = store.pasteNotes(activeChannel, playheadFrame, clipboard.notes);
+      if (pastedIds.length === 0) return;
+      selectedNoteIds = new Set(pastedIds);
+      syncSelectionButtons();
+      redrawAll();
+      return;
+    }
+
+    if (activeChannel === 'tri') {
+      statusEl.classList.remove('is-error');
+      statusEl.textContent = 'Switch to Square 1 or Square 2 to paste envelopes.';
+      return;
+    }
+    const count = store.pasteEnvelopes(activeChannel, playheadFrame, clipboard.envelopes);
+    if (count === 0) return;
+    if (!store.getSnapshot().compileError) {
+      statusEl.classList.remove('is-error');
+      statusEl.textContent = `Pasted ${count} envelope change${count === 1 ? '' : 's'} to ${CHANNEL_DISPLAY_NAME[activeChannel]} at ${playheadFrame}f`;
+    }
     redrawAll();
   }
 
@@ -1829,7 +1895,8 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
   }
 
   copyBtn.addEventListener('click', copySelectedNotes);
-  pasteBtn.addEventListener('click', pasteNotesAtPlayhead);
+  copyEnvelopesBtn.addEventListener('click', copySelectedEnvelopes);
+  pasteBtn.addEventListener('click', pasteAtPlayhead);
   undoBtn.addEventListener('click', () => store.undo());
   redoBtn.addEventListener('click', () => store.redo());
 
@@ -2794,12 +2861,13 @@ export function mountDawEditor(container: HTMLElement, options: EditorMountOptio
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
       e.preventDefault();
-      copySelectedNotes();
+      if (e.shiftKey) copySelectedEnvelopes();
+      else copySelectedNotes();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       e.preventDefault();
-      pasteNotesAtPlayhead();
+      pasteAtPlayhead();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {

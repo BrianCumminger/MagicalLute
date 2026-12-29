@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptySong, type StorageLike } from '../model/index.ts';
-import { SongStore, computeMovedChannelNotes, createDemoSong } from './index.ts';
+import {
+  SongStore,
+  computeMovedChannelNotes,
+  createDemoSong,
+  extractSelectedEnvelopes,
+} from './index.ts';
 
 function createMemoryStorage(): StorageLike {
   const map = new Map<string, string>();
@@ -417,5 +422,102 @@ describe('SongStore', () => {
     expect(snap.compileError).toBeNull();
     expect(snap.compiled).not.toBeNull();
     expect(snap.compiled!.totalFrames).toBeGreaterThan(0);
+  });
+
+  it('extracts and pastes selected note envelope changes without modifying notes, with single undo', () => {
+    const store = new SongStore({
+      initialSong: createEmptySong('Copy Envelopes'),
+      persistToStorage: false,
+    });
+
+    // Source phrase on sq1: notes at [0..16), [16..32), [32..48), [48..64)
+    const n0 = store.insertNote('sq1', 0, 16, 60);
+    const n1 = store.insertNote('sq1', 16, 16, 62);
+    const n2 = store.insertNote('sq1', 32, 16, 64);
+    const n3 = store.insertNote('sq1', 48, 16, 65);
+
+    // Envelopes: pattern 4 at 16, pattern 2 + speed 4 at 32, pattern 9 at 48 (outside n1..n2)
+    store.setEnvelopeEvent('sq1', 16, 'pattern', 4);
+    store.setEnvelopeEvent('sq1', 32, 'pattern', 2);
+    store.setEnvelopeEvent('sq1', 32, 'speed', 4);
+    store.setEnvelopeEvent('sq1', 48, 'pattern', 9);
+
+    // Selecting n1 and n2 ([16..48)) extracts offsets 0 and 16, excluding frame 48
+    const copied = extractSelectedEnvelopes(store.getSnapshot().song.tracks.sq1, new Set([n1, n2]));
+    expect(copied).toEqual({
+      events: [
+        { offsetFrame: 0, kind: 'pattern', value: 4 },
+        { offsetFrame: 16, kind: 'pattern', value: 2 },
+        { offsetFrame: 16, kind: 'speed', value: 4 },
+      ],
+      ranges: [{ offsetStart: 0, offsetEnd: 32 }],
+    });
+
+    // Discontiguous selection (n0 and n2, skipping n1) omits n1's envelope at frame 16
+    const discontiguous = extractSelectedEnvelopes(
+      store.getSnapshot().song.tracks.sq1,
+      new Set([n0, n2]),
+    );
+    expect(discontiguous).toEqual({
+      events: [
+        { offsetFrame: 0, kind: 'pattern', value: 0 },
+        { offsetFrame: 0, kind: 'speed', value: 8 },
+        { offsetFrame: 32, kind: 'pattern', value: 2 },
+        { offsetFrame: 32, kind: 'speed', value: 4 },
+      ],
+      ranges: [
+        { offsetStart: 0, offsetEnd: 16 },
+        { offsetStart: 32, offsetEnd: 48 },
+      ],
+    });
+
+    // Notes with no envelope events return null
+    const nEmpty = store.insertNote('sq1', 64, 16, 67);
+    expect(
+      extractSelectedEnvelopes(store.getSnapshot().song.tracks.sq1, new Set([nEmpty])),
+    ).toBeNull();
+
+    // Prepare sq2 with existing notes and a stale envelope at frame 72 inside [64..96)
+    const sq2Note = store.insertNote('sq2', 64, 32, 72);
+    store.setEnvelopeEvent('sq2', 72, 'pattern', 12);
+    store.setEnvelopeEvent('sq2', 72, 'speed', 14);
+
+    // Paste sq1's [n1, n2] envelopes onto sq2 at frame 64
+    const pastedCount = store.pasteEnvelopes('sq2', 64, copied!);
+    expect(pastedCount).toBe(3);
+
+    const sq2After = store.getSnapshot().song.tracks.sq2;
+    // Notes untouched
+    expect(sq2After.notes.map((n) => n.id)).toEqual([sq2Note]);
+    // Stale frame-72 pattern & speed cleared; pasted events placed at 64 and 80
+    expect(sq2After.envelopeEvents).toEqual([
+      { frame: 0, kind: 'pattern', value: 1 },
+      { frame: 0, kind: 'speed', value: 8 },
+      { frame: 64, kind: 'pattern', value: 4 },
+      { frame: 80, kind: 'pattern', value: 2 },
+      { frame: 80, kind: 'speed', value: 4 },
+    ]);
+
+    // Pattern-only paste at frame 0 updates frame-0 pattern while keeping pinned frame-0 speed & mid-range speed
+    const patternOnly = extractSelectedEnvelopes(
+      store.getSnapshot().song.tracks.sq1,
+      new Set([n3]),
+    );
+    expect(patternOnly?.events).toEqual([{ offsetFrame: 0, kind: 'pattern', value: 9 }]);
+    store.setEnvelopeEvent('sq2', 8, 'speed', 3);
+    store.pasteEnvelopes('sq2', 0, patternOnly!);
+
+    const sq2AtZero = store.getSnapshot().song.tracks.sq2.envelopeEvents;
+    expect(sq2AtZero.find((e) => e.frame === 0 && e.kind === 'pattern')?.value).toBe(9);
+    expect(sq2AtZero.find((e) => e.frame === 0 && e.kind === 'speed')?.value).toBe(8);
+    expect(sq2AtZero.find((e) => e.frame === 8 && e.kind === 'speed')?.value).toBe(3);
+
+    // Single Undo reverts the pattern-only paste cleanly
+    expect(store.undo()).toBe(true);
+    expect(
+      store.getSnapshot().song.tracks.sq2.envelopeEvents.find(
+        (e) => e.frame === 0 && e.kind === 'pattern',
+      )?.value,
+    ).toBe(1);
   });
 });

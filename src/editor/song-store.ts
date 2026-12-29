@@ -26,6 +26,7 @@ import {
   type SongNote,
   type SquareChannelId,
   type SquareEnvelopeEvent,
+  type SquareTrackModel,
   type StorageLike,
   type TempoEvent,
 } from '../model/index.ts';
@@ -62,6 +63,24 @@ export interface CopiedNote {
   readonly offsetFrame: number;
   readonly durationFrames: number;
   readonly pitch: number;
+}
+
+export interface CopiedEnvelopeEvent {
+  /** Frame offset relative to the earliest selected note's startFrame (>= 0). */
+  readonly offsetFrame: number;
+  readonly kind: EnvelopeEventKind;
+  readonly value: number;
+}
+
+export interface CopiedEnvelopeRange {
+  readonly offsetStart: number;
+  readonly offsetEnd: number;
+}
+
+export interface CopiedEnvelopes {
+  readonly events: readonly CopiedEnvelopeEvent[];
+  /** Relative frame intervals covered by the source selection (excluding unselected notes). */
+  readonly ranges: readonly CopiedEnvelopeRange[];
 }
 
 /**
@@ -402,6 +421,64 @@ export class SongStore {
     const merged = mergeMonophonicNotes(this.song.tracks[channel].notes, incoming);
     this.commit(withChannelNotes(this.song, channel, merged), true);
     return incoming.map((n) => n.id);
+  }
+
+  /**
+   * Pastes copied envelope changes onto Square `channel` starting at `targetStartFrame`
+   * as a single undoable step. Replaces existing non-zero envelope events of the copied
+   * kind(s) within the pasted selection ranges while preserving frame-0 pinned defaults
+   * (updating their values if a pasted event lands on frame 0).
+   * Returns the number of pasted envelope events.
+   */
+  pasteEnvelopes(
+    channel: SquareChannelId,
+    targetStartFrame: number,
+    clipboard: CopiedEnvelopes,
+  ): number {
+    if (clipboard.events.length === 0) return 0;
+    const baseFrame = Math.max(0, Math.floor(targetStartFrame));
+    const copiedKinds = new Set<EnvelopeEventKind>(clipboard.events.map((e) => e.kind));
+
+    const incoming: SquareEnvelopeEvent[] = clipboard.events.map((item) => ({
+      frame: baseFrame + Math.max(0, Math.floor(item.offsetFrame)),
+      kind: item.kind,
+      value: Math.max(0, Math.min(15, Math.floor(item.value))),
+    }));
+    const incomingKeys = new Set(incoming.map((e) => `${e.frame}:${e.kind}`));
+
+    const existing = this.song.tracks[channel].envelopeEvents;
+    const kept = existing.filter((ev) => {
+      if (incomingKeys.has(`${ev.frame}:${ev.kind}`)) return false;
+      if (
+        ev.frame > 0 &&
+        copiedKinds.has(ev.kind) &&
+        clipboard.ranges.some(
+          (r) => ev.frame >= baseFrame + r.offsetStart && ev.frame < baseFrame + r.offsetEnd,
+        )
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const next: SquareEnvelopeEvent[] = [...kept, ...incoming].sort(
+      (a, b) => a.frame - b.frame || (a.kind === b.kind ? 0 : a.kind === 'pattern' ? -1 : 1),
+    );
+
+    this.commit(
+      {
+        ...this.song,
+        tracks: {
+          ...this.song.tracks,
+          [channel]: {
+            ...this.song.tracks[channel],
+            envelopeEvents: next,
+          },
+        },
+      },
+      true,
+    );
+    return incoming.length;
   }
 
   deleteNotes(channel: ChannelId, ids: ReadonlySet<string>): void {
@@ -767,6 +844,72 @@ export function computeResizedNotesMap(
   if (!changed || resized.length === 0) return null;
   resized.sort((a, b) => a.startFrame - b.startFrame);
   return mergeMonophonicNotes(stationary, resized);
+}
+
+/**
+ * Extracts all envelope changes belonging to `selectedIds` on a Square channel,
+ * with offsets anchored to the earliest selected note's `startFrame`.
+ * Events occurring during unselected notes between discontiguous selected notes
+ * are excluded; events during rests between selected notes are included.
+ * Returns null if no selected notes exist or no envelope changes fall in their span.
+ */
+export function extractSelectedEnvelopes(
+  track: SquareTrackModel,
+  selectedIds: ReadonlySet<string>,
+): CopiedEnvelopes | null {
+  if (selectedIds.size === 0) return null;
+
+  const selected: SongNote[] = [];
+  const unselected: SongNote[] = [];
+  for (const n of track.notes) {
+    if (selectedIds.has(n.id)) selected.push(n);
+    else unselected.push(n);
+  }
+  if (selected.length === 0) return null;
+
+  let minStart = Infinity;
+  let maxEnd = 0;
+  for (const n of selected) {
+    if (n.startFrame < minStart) minStart = n.startFrame;
+    const end = n.startFrame + n.durationFrames;
+    if (end > maxEnd) maxEnd = end;
+  }
+  if (maxEnd <= minStart) return null;
+
+  const blocking = unselected
+    .filter((u) => u.startFrame < maxEnd && u.startFrame + u.durationFrames > minStart)
+    .sort((a, b) => a.startFrame - b.startFrame);
+
+  const ranges: CopiedEnvelopeRange[] = [];
+  let cursor = minStart;
+  for (const u of blocking) {
+    const uStart = Math.max(minStart, u.startFrame);
+    const uEnd = Math.min(maxEnd, u.startFrame + u.durationFrames);
+    if (uStart > cursor) {
+      ranges.push({ offsetStart: cursor - minStart, offsetEnd: uStart - minStart });
+    }
+    if (uEnd > cursor) cursor = uEnd;
+  }
+  if (cursor < maxEnd) {
+    ranges.push({ offsetStart: cursor - minStart, offsetEnd: maxEnd - minStart });
+  }
+  if (ranges.length === 0) return null;
+
+  const events: CopiedEnvelopeEvent[] = [];
+  for (const ev of track.envelopeEvents) {
+    const rel = ev.frame - minStart;
+    if (rel < 0) continue;
+    if (ranges.some((r) => rel >= r.offsetStart && rel < r.offsetEnd)) {
+      events.push({
+        offsetFrame: rel,
+        kind: ev.kind,
+        value: ev.value,
+      });
+    }
+  }
+  if (events.length === 0) return null;
+
+  return { events, ranges };
 }
 
 /**

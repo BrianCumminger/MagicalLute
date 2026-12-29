@@ -81,7 +81,9 @@
       <div class="daw-group toolbar-divider">
         <button type="button" class="btn btn-icon" data-action="copy" title="Copy selected notes (Ctrl+C)"
           aria-label="Copy"></button>
-        <button type="button" class="btn btn-icon" data-action="paste" title="Paste notes at playhead (Ctrl+V)"
+        <button type="button" class="btn btn-icon" data-action="copy-envelopes"
+          title="Copy envelope changes from selected notes (Ctrl+Shift+C)" aria-label="Copy Envelopes"></button>
+        <button type="button" class="btn btn-icon" data-action="paste" title="Paste at playhead (Ctrl+V)"
           aria-label="Paste"></button>
         <button type="button" class="btn btn-icon" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
         <button type="button" class="btn btn-icon" data-action="redo" title="Redo (Ctrl+Y)" aria-label="Redo"></button>
@@ -728,6 +730,10 @@
               <div>
                 <dt><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>V</kbd></dt>
                 <dd>Copy selection / Paste at playhead</dd>
+              </div>
+              <div>
+                <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd></dt>
+                <dd>Copy selected notes&apos; envelopes</dd>
               </div>
               <div>
                 <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></dt>
