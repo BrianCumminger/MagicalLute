@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "MagicalLute",
-        "width": 1400,
-        "height": 860,
+        "width": 1600,
+        "height": 900,
         "minWidth": 960,
         "minHeight": 620,
         "backgroundColor": "#12141a",
